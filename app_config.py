@@ -107,33 +107,51 @@ def get_images_dir() -> Path:
 def resolve_product_image_path(image_path: str) -> str:
     raw_path = image_path.strip()
     if not raw_path:
+        print("IMAGE DEBUG: empty image_path")
         return ""
+
+    print(f"IMAGE DEBUG raw_path = {raw_path}")
 
     candidate = Path(raw_path)
 
-    if candidate.is_absolute() and candidate.exists():
-        return str(candidate)
+    if candidate.is_absolute():
+        print(f"IMAGE DEBUG absolute candidate = {candidate}")
+        if candidate.exists():
+            print(f"IMAGE DEBUG FOUND absolute = {candidate}")
+            return str(candidate)
 
     images_dir = get_images_dir()
+    print(f"IMAGE DEBUG images_dir = {images_dir}")
 
     direct_in_images_dir = images_dir / candidate.name
+    print(f"IMAGE DEBUG direct = {direct_in_images_dir}")
     if direct_in_images_dir.exists():
+        print(f"IMAGE DEBUG FOUND direct = {direct_in_images_dir}")
         return str(direct_in_images_dir)
 
     relative_from_images_dir = images_dir / raw_path
+    print(f"IMAGE DEBUG relative = {relative_from_images_dir}")
     if relative_from_images_dir.exists():
+        print(f"IMAGE DEBUG FOUND relative = {relative_from_images_dir}")
         return str(relative_from_images_dir)
 
     kassasync_candidate = get_kassasync_dir() / candidate
+    print(f"IMAGE DEBUG kassasync = {kassasync_candidate}")
     if kassasync_candidate.exists():
+        print(f"IMAGE DEBUG FOUND kassasync = {kassasync_candidate}")
         return str(kassasync_candidate)
 
     base_candidate = BASE_DIR / candidate
+    print(f"IMAGE DEBUG base = {base_candidate}")
     if base_candidate.exists():
+        print(f"IMAGE DEBUG FOUND base = {base_candidate}")
         return str(base_candidate)
 
     data_candidate = DATA_DIR / candidate
+    print(f"IMAGE DEBUG data = {data_candidate}")
     if data_candidate.exists():
+        print(f"IMAGE DEBUG FOUND data = {data_candidate}")
         return str(data_candidate)
 
+    print(f"IMAGE DEBUG NOT FOUND = {raw_path}")
     return ""
