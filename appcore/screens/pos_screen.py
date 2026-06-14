@@ -76,7 +76,7 @@ class POSScreen(Screen):
             )
             tile.bind(on_release=lambda _widget, p=product: self.add_product_to_cart(p))
             grid.add_widget(tile)
-
+ 
         self.total = self.service.total()
 
     def _render_cart(self) -> None:

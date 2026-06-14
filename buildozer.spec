@@ -8,7 +8,7 @@ source.dir = .
 source.include_exts = py,kv,png,jpg,jpeg,svg,json,txt,csv,db
 source.exclude_dirs = .git,.venv,venv,__pycache__,build,dist,bin,tests,docs,.idea,.vscode
 
-version = 0.4.2
+version = 0.4.4
 
 orientation = landscape
 fullscreen = 1
