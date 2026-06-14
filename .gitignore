@@ -1,0 +1,53 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Build bestanden
+build/
+bin/
+
+# Android
+.gradle/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Rapporten
+reports/
+
+# Logs
+*.log
+
+# APK's
+*.apk
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Projectdata / lokale bestanden
+data/
+KassaSync/
+backups/
+import oude verkopen/
+
+# Python / build
+.venv/
+__pycache__/
+.buildozer/
+bin/
+build/
+*.pyc
+
+# Databases / exports / rapporten
+*.db
+*.sqlite
+*.sqlite3
+*.json
+*.csv
+*.pdf
+*.apk
+*.log
