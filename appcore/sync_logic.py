@@ -163,6 +163,12 @@ def import_sales_from_tablet_json(
         file_path = json_files[0]
         target_archive_dir = Path(archive_dir) if archive_dir else get_sync_archive_dir()
 
+    # Images-map onthouden.
+    # Bij een gekozen bestand uit KassaSync/to_tablet wordt dit KassaSync/images.
+    images_dir = file_path.parent.parent / "images"
+    if images_dir.exists() and images_dir.is_dir():
+        db.set_setting("last_images_dir", str(images_dir))
+
     target_archive_dir.mkdir(parents=True, exist_ok=True)
 
     file_hash = _sha256_file(file_path)
