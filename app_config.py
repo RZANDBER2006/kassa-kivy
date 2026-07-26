@@ -6,7 +6,7 @@ from pathlib import Path
 APP_MODE_TABLET = "tablet"
 APP_MODE_WINDOWS = "windows"
 
-APP_VERSION = "v0.4.4"
+APP_VERSION = "v0.4.5"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"

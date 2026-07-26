@@ -35,18 +35,12 @@ backups/
 import oude verkopen/
 
 # Python / build
-.venv/
-__pycache__/
 .buildozer/
-bin/
-build/
-*.pyc
 
 # Databases / exports / rapporten
 *.db
 *.sqlite
 *.sqlite3
-*.json
 *.csv
 *.pdf
 *.apk

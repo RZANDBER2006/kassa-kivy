@@ -14,4 +14,4 @@ Kassa-app voor De Speelakker.
 
 ## Versie
 
-Huidige versie: v0.4.4
+Huidige versie: v0.4.5

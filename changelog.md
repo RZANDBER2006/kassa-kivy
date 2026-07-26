@@ -1,3 +1,11 @@
+# v0.4.5
+
+- Nieuw winst/marge rapport
+- Maandoverzicht toegevoegd
+- PDF-export verbeterd
+- Betalingssamenvatting toegevoegd
+- Diverse bugfixes
+
 ## v0.4.4 - 14-06-2026
 
 ### Nieuw
