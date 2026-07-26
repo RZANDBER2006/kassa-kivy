@@ -709,6 +709,47 @@ class Database:
                 ),
             )
         return int(cursor.lastrowid)
+    
+    def get_payment_summary_range(
+        self,
+        date_from: str,
+        date_to: str,
+    ) -> dict[str, dict[str, float]]:
+        rows = self.conn.execute(
+            """
+            SELECT
+                payment_method,
+                COUNT(*) AS transaction_count,
+                COALESCE(SUM(total), 0) AS total_amount
+            FROM sales
+            WHERE date(created_at) BETWEEN ? AND ?
+            GROUP BY payment_method
+            """,
+            (
+                date_from,
+                date_to,
+            ),
+        ).fetchall()
+
+        summary = {
+            "Pin": {
+                "count": 0,
+                "amount": 0.0,
+            },
+            "Contant": {
+                "count": 0,
+                "amount": 0.0,
+            },
+        }
+
+        for row in rows:
+            method = str(row["payment_method"])
+
+            if method in summary:
+                summary[method]["count"] = int(row["transaction_count"])
+                summary[method]["amount"] = float(row["total_amount"])
+
+        return summary
 
     def import_sale_items_from_sync(self, sale_id: int, items: list[dict[str, Any]]) -> None:
         if sale_id <= 0:
@@ -1300,6 +1341,7 @@ class Database:
         self,
         date_from: str,
         date_to: str,
+        
     ) -> list[sqlite3.Row]:
         start_at, end_at = self._date_range_bounds(date_from, date_to)
 
