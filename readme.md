@@ -77,7 +77,12 @@ Na stap 4 weet de tablet welke verkopen Windows al heeft. Die worden daarna niet
 | Database tablet | app-map op de tablet die bij updates bewaard blijft |
 | Dagelijkse backups (14 dagen) | Windows: `KassaSync\backups` op de Drive. Tablet: naast de database |
 | Sync-bestanden | `KassaSync\From_tablet` en `KassaSync\to_tablet` op de Drive |
-| Artikelafbeeldingen | `KassaSync\images` op de Drive, en `data\images` in de app |
+| Artikelafbeeldingen | Windows: `KassaSync\images` op de Drive. Tablet: `data\images` in de APK |
+
+De tablet kan de Drive-map `images` niet zelf lezen (Android geeft de app alleen het
+gekozen updatebestand). Afbeeldingen voor de tablet zitten daarom in de APK. Bij een
+nieuw artikel met een nieuwe afbeelding: zet de afbeelding ook in `data\images` (zelfde
+bestandsnaam), commit en push, en bouw een nieuwe APK.
 
 ## Ontwikkeling
 
