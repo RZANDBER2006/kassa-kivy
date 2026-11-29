@@ -32,6 +32,11 @@ DEFAULT_PIN_FEE_PCT = 1.85
 
 IS_ANDROID = "ANDROID_ARGUMENT" in os.environ
 
+# Testmodus (Windows, via Admin > Sync): de app draait op een kopie van de database.
+# KASSA_DB wijst dan naar die kopie, dus ook sync-mappen en backups blijven in data/test.
+IS_TEST_MODE = os.environ.get("KASSA_TEST", "").strip() == "1"
+TEST_DB_FILE = DATA_DIR / "test" / "kassa_test.db"
+
 # Het artikel met deze naam is fooi: bedrag kiezen bij aantikken, apart in rapporten.
 TIP_PRODUCT_NAME = "Fooi"
 TIP_QUICK_AMOUNTS = (0.5, 1.0, 2.0, 5.0)

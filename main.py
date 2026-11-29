@@ -8,6 +8,9 @@ from app_config import (
     APP_MODE_TABLET,
     APP_MODE_WINDOWS,
     APP_VERSION,
+    BASE_DIR,
+    IS_TEST_MODE,
+    TEST_DB_FILE,
     DEFAULT_CSV_FILE,
     EXPORT_DIR,
     IS_ANDROID,
@@ -28,7 +31,7 @@ from appcore.screens.products_screen import AdminProductsSubScreen, ProductsScre
 from appcore.screens.report_screen import ReportScreen
 from appcore.screens.sync_screen import AdminSyncSubScreen
 from appcore.services import POSService
-from kivy.properties import StringProperty
+from kivy.properties import BooleanProperty, StringProperty
 from appcore.sync_logic import (
     export_catalog_updates_to_json,
     export_pending_sales_to_json,
@@ -575,8 +578,10 @@ KV = """
             spacing: dp(8)
 
             Button:
-                text: "Kassa"
+                text: "TESTMODUS - kopie van de database, niets komt in de echte kassa" if app.test_mode else "Kassa"
                 bold: True
+                background_normal: "" if app.test_mode else "atlas://data/images/defaulttheme/button"
+                background_color: (0.85, 0.15, 0.15, 1) if app.test_mode else (1, 1, 1, 1)
 
             Button:
                 text: "Admin"
@@ -733,7 +738,8 @@ KV = """
                         text_size: self.size
 
                     Label:
-                        text: "Versie: " + app.app_version
+                        text: ("TESTMODUS  |  " if app.test_mode else "") + "Versie: " + app.app_version
+                        color: (1, 0.4, 0.4, 1) if app.test_mode else (1, 1, 1, 1)
                         size_hint_y: None
                         height: dp(18)
                         font_size: "11sp"
@@ -1361,6 +1367,31 @@ KV = """
             height: dp(46) if app.is_windows_mode() else 0
             on_release: app.change_admin_pin()
 
+        BoxLayout:
+            size_hint_y: None
+            spacing: dp(8)
+            opacity: 1 if app.is_windows_mode() and not app.test_mode else 0
+            disabled: not app.is_windows_mode() or app.test_mode
+            height: dp(46) if app.is_windows_mode() and not app.test_mode else 0
+
+            Button:
+                text: "Testmodus: kassa op de pc"
+                on_release: app.start_test_mode("windows")
+
+            Button:
+                text: "Testmodus: tabletweergave"
+                on_release: app.start_test_mode("tablet")
+
+        Button:
+            text: "Testmodus stoppen (terug naar de echte kassa)"
+            size_hint_y: None
+            background_normal: ""
+            background_color: 0.85, 0.15, 0.15, 1
+            opacity: 1 if app.test_mode else 0
+            disabled: not app.test_mode
+            height: dp(46) if app.test_mode else 0
+            on_release: app.stop_test_mode()
+
         Widget:
 
 <ReportScreen>:
@@ -1582,9 +1613,10 @@ class POSRoot(ScreenManager):
 class POSKivyApp(App):
     
     app_version = StringProperty(APP_VERSION)
-    
+    test_mode = BooleanProperty(IS_TEST_MODE)
+
     def build(self) -> ScreenManager:
-        self.title = "Speelakker Kassa"
+        self.title = "Speelakker Kassa - TESTMODUS" if self.test_mode else "Speelakker Kassa"
 
         if not IS_ANDROID:
             REPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1648,6 +1680,43 @@ class POSKivyApp(App):
     def _mirror_admin_status(self, _screen, value: str) -> None:
         if getattr(self, "root_manager", None) is not None and self.root_manager.current == "pos":
             self.pos_screen.status_text = value
+
+    def start_test_mode(self, view: str) -> None:
+        """Herstart op een verse kopie van de echte database (Windows)."""
+        if not self.is_windows_mode() or self.test_mode:
+            return
+        try:
+            TEST_DB_FILE.parent.mkdir(parents=True, exist_ok=True)
+            self.db.backup_to(TEST_DB_FILE)
+        except Exception as exc:
+            self.admin_screen.status_text = f"Testmodus starten mislukt: {exc}"
+            return
+
+        self._restart(
+            {"KASSA_TEST": "1", "KASSA_DB": str(TEST_DB_FILE), "KASSA_MODE": view},
+        )
+
+    def stop_test_mode(self) -> None:
+        if self.test_mode:
+            self._restart({})
+
+    def _restart(self, extra_env: dict[str, str]) -> None:
+        import os
+        import subprocess
+        import sys
+
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in ("KASSA_TEST", "KASSA_DB", "KASSA_MODE")
+        }
+        env.update(extra_env)
+        try:
+            subprocess.Popen([sys.executable, str(BASE_DIR / "main.py")], env=env, cwd=str(BASE_DIR))
+        except Exception as exc:
+            self.admin_screen.status_text = f"Herstarten mislukt: {exc}"
+            return
+        self.stop()
 
     def change_admin_pin(self) -> None:
         popup = PinSetupPopup(

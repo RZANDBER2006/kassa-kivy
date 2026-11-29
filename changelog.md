@@ -11,6 +11,9 @@
   eigen regel of in een eigen kolom. Brutowinst en marge gaan alleen over artikelen, de
   nettowinst is inclusief fooi. Pinkosten tellen ook over gepinde fooi.
 - Dagomzet toont hoeveel fooi er vandaag is ontvangen.
+- **Testmodus** (Windows, Admin → Sync): de kassa herstart op een kopie van de database,
+  als kassa op de pc of in tabletweergave. Een rode balk toont dat je in de testmodus zit;
+  niets komt in de echte kassa of op de Drive. "Testmodus stoppen" gaat terug.
 
 ### Verbeterd
 

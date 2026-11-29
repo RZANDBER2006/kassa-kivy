@@ -76,6 +76,14 @@ Na stap 4 weet de tablet welke verkopen Windows al heeft. Die worden daarna niet
 - `start tablet-weergave (test).bat`: bekijk de tabletweergave op de pc, op een kopie
   van de database. Wat je hier doet, komt niet in de echte kassa terecht.
 
+**Testmodus**: iets uitproberen zonder dat het in de echte kassa komt? Ga naar
+Admin → Sync en kies **Testmodus: kassa op de pc** of **Testmodus: tabletweergave**.
+De kassa herstart op een verse kopie van de database (`data/test/kassa_test.db`); een rode
+balk bovenin laat zien dat je in de testmodus zit. Verkopen, inkoop, exports en backups
+blijven in `data/test`. Terug met **Testmodus stoppen** in Admin → Sync, of sluit de kassa:
+de volgende keer start hij gewoon op de echte database. Elke nieuwe testmodus begint weer
+met een verse kopie.
+
 ## Waar staan de gegevens?
 
 | Wat | Locatie |
