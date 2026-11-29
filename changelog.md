@@ -84,6 +84,12 @@
   kopie van de database in `data\test`. Niets komt in de echte kassa of op de Drive terecht.
 - Geautomatiseerde tests in `tests/` voor sync, voorraad, pinkosten, statiegeld en
   rapporten: `.venv\Scripts\python -m unittest discover tests`.
+- **De APK wordt op GitHub gebouwd** (GitHub → Actions → "APK bouwen"), omdat de
+  Linux-VM met de SSD verloren is gegaan. De APK is te downloaden onder *Artifacts*.
+  Logo en artikelafbeeldingen staan daarvoor nu in git.
+- Nieuwe vaste ondertekensleutel, bewaard in `OneDrive\kassa-signing` en als GitHub-secret.
+  Daardoor moet de oude app eenmalig van de tablet verwijderd worden; daarna kan de
+  tablet weer gewoon updaten.
 
 # v0.4.5
 
