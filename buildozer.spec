@@ -35,6 +35,7 @@ p4a.bootstrap = sdl2
 warn_on_root = 1
 
 android.enable_androidx = True
+android.accept_sdk_license = True
 #android.extra_manifest_application_arguments = android_res/fileprovider_application.xml
 #android.add_resources = android_res/xml:xml
 requirements = python3,kivy,pillow,pyjnius

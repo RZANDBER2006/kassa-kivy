@@ -71,5 +71,10 @@ Na stap 4 weet de tablet welke verkopen Windows al heeft. Die worden daarna niet
 ## Ontwikkeling
 
 - Python 3.13 met Kivy 2.3 in `.venv`. Reportlab is nodig voor PDF-rapporten op Windows.
-- APK bouwen met buildozer (`buildozer.spec`). `.db`-bestanden en `tests/` gaan niet mee in de APK.
+- **APK bouwen** gebeurt op GitHub (er is geen eigen Linux-VM meer nodig):
+  GitHub → Actions → **APK bouwen** → *Run workflow*, of push een versietag (`git tag v0.5.1`,
+  `git push origin v0.5.1`). Na 30-60 minuten staat de APK bij de run onder *Artifacts*.
+  De ondertekensleutel staat als secret `ANDROID_DEBUG_KEYSTORE_B64` in GitHub; het origineel
+  staat in `OneDrive\kassa-signing` (niet weggooien: zonder die sleutel kan de tablet niet updaten).
+- `buildozer.spec` bepaalt wat er in de APK komt; `.db`-bestanden en `tests/` gaan niet mee.
 - Tests draaien: `.venv\Scripts\python -m unittest discover tests`

@@ -29,7 +29,10 @@ Thumbs.db
 Desktop.ini
 
 # Projectdata / lokale bestanden
-data/
+data/*
+# Wel in git: logo en artikelafbeeldingen (nodig om de APK op GitHub te bouwen)
+!data/logo.png
+!data/images/
 KassaSync/
 backups/
 import oude verkopen/
