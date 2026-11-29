@@ -23,7 +23,7 @@ jobs:
 
     steps:
       - name: Code ophalen
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Ondertekensleutel klaarzetten
         env:
@@ -37,12 +37,12 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
 
       - name: Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
       - name: Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -60,7 +60,7 @@ jobs:
           pip install "buildozer" "cython==0.29.37" setuptools
 
       - name: Cache (Android SDK/NDK en eerdere builds)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.buildozer
@@ -87,14 +87,14 @@ jobs:
 
       - name: Log bewaren bij fout
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: buildozer-log
           path: buildozer.log
           if-no-files-found: ignore
 
       - name: APK uploaden
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: speelakker-kassa-apk
           path: bin/*.apk
