@@ -8,7 +8,7 @@ Kassa-app voor De Speelakker, gemaakt met Kivy. Dezelfde app draait op twee plek
 De tablet heeft geen internet. Gegevens gaan via JSON-bestanden op Google Drive
 (`KassaSync`) heen en weer, ongeveer 1 à 2 keer per maand.
 
-Huidige versie: **v0.5.0**. Zie [changelog.md](changelog.md).
+Huidige versie: **v0.5.1**. Zie [changelog.md](changelog.md).
 
 ## Functies
 
@@ -83,8 +83,8 @@ Na stap 4 weet de tablet welke verkopen Windows al heeft. Die worden daarna niet
 
 - Python 3.13 met Kivy 2.3 in `.venv`. Reportlab is nodig voor PDF-rapporten op Windows.
 - **APK bouwen** gebeurt op GitHub (er is geen eigen Linux-VM meer nodig):
-  GitHub → Actions → **APK bouwen** → *Run workflow*, of push een versietag (`git tag v0.5.1`,
-  `git push origin v0.5.1`). Na 30-60 minuten staat de APK bij de run onder *Artifacts*.
+  GitHub → Actions → **APK bouwen** → *Run workflow*, of push een versietag (`git tag v0.5.2`,
+  `git push origin v0.5.2`). Na 15-30 minuten staat de APK bij de run onder *Artifacts*.
   De ondertekensleutel staat als secret `ANDROID_DEBUG_KEYSTORE_B64` in GitHub; het origineel
   staat in `OneDrive\kassa-signing` (niet weggooien: zonder die sleutel kan de tablet niet updaten).
 - `buildozer.spec` bepaalt wat er in de APK komt; `.db`-bestanden en `tests/` gaan niet mee.
