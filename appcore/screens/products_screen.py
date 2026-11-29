@@ -14,7 +14,7 @@ from kivy.properties import BooleanProperty, NumericProperty, ObjectProperty, St
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.screenmanager import Screen
 
-from app_config import KASSASYNC_DIR, SYNC_ARCHIVE_DIR, clear_path_cache
+from app_config import IS_ANDROID, KASSASYNC_DIR, SYNC_ARCHIVE_DIR, clear_path_cache
 from appcore.database import Database
 from appcore.models import Product
 from appcore.widgets import AdminRow
@@ -114,7 +114,7 @@ class ProductsScreen(Screen):
 
         self.refresh_sync_status()
 
-        if not sys.platform.startswith("android"):
+        if not IS_ANDROID:
             self.status_text = f"Verkopen geëxporteerd: {path}"
             return
 
@@ -653,7 +653,7 @@ class ProductsScreen(Screen):
                 return
 
             if action == "import_catalog":
-                if sys.platform.startswith("android"):
+                if IS_ANDROID:
                     self._open_android_catalog_import_picker()
                     return
 

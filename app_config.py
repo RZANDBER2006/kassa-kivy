@@ -8,7 +8,7 @@ from pathlib import Path
 APP_MODE_TABLET = "tablet"
 APP_MODE_WINDOWS = "windows"
 
-APP_VERSION = "v0.5.0"
+APP_VERSION = "v0.5.1"
 
 BASE_DIR = Path(__file__).resolve().parent
 # DATA_DIR bevat de meegebouwde bestanden (logo, afbeeldingen, standaard-CSV).

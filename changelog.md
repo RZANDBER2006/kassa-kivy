@@ -1,3 +1,12 @@
+# v0.5.1 - 29-11-2026
+
+### Opgeloste problemen
+
+- Tablet: "Updates ophalen" meldde "Geen updatebestand gevonden in to_tablet" in plaats
+  van de bestandskiezer te openen. De app herkende de tablet niet als Android, omdat de
+  APK nu met Python 3.11 wordt gebouwd. Hetzelfde gold voor "Verkopen exporteren": het
+  bestand kwam dan in de interne app-map in plaats van op de Drive.
+
 # v0.5.0 - 29-11-2026
 
 ### Let op bij installeren op de tablet
