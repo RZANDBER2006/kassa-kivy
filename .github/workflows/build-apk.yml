@@ -75,6 +75,30 @@ jobs:
           # De licenties worden geaccepteerd via android.accept_sdk_license in buildozer.spec.
           buildozer android debug 2>&1 | tee buildozer.log
 
+      - name: Ondertekenen met de vaste sleutel en controleren
+        # Zonder steeds dezelfde sleutel weigert Android een update ("App niet geïnstalleerd").
+        run: |
+          APK=$(ls bin/*.apk | head -n 1)
+          BT=$(ls -d ~/.buildozer/android/platform/android-sdk/build-tools/* | sort -V | tail -n 1)
+          KS=~/.android/debug.keystore
+          digest() { "$BT/apksigner" verify --print-certs "$1" | grep -m1 "SHA-256 digest" | awk '{print $NF}'; }
+
+          before=$(digest "$APK")
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android "$APK"
+          after=$(digest "$APK")
+          key=$(keytool -list -v -keystore "$KS" -storepass android -alias androiddebugkey \
+            | grep "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+
+          echo "Sleutel:           $key"
+          echo "APK voor ondert.:  $before"
+          echo "APK na ondert.:    $after"
+          echo "::notice title=Ondertekening::sleutel ${key:0:16} | gradle ${before:0:16} | apk ${after:0:16}"
+          if [ -z "$key" ] || [ "$after" != "$key" ]; then
+            echo "::error::De APK is niet met de vaste sleutel ondertekend."
+            exit 1
+          fi
+
       - name: Fout tonen (laatste regels van de log)
         if: failure()
         run: |

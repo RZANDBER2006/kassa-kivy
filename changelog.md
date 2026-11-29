@@ -6,6 +6,9 @@
   van de bestandskiezer te openen. De app herkende de tablet niet als Android, omdat de
   APK nu met Python 3.11 wordt gebouwd. Hetzelfde gold voor "Verkopen exporteren": het
   bestand kwam dan in de interne app-map in plaats van op de Drive.
+- Installeren over v0.5.0 heen gaf "App niet geïnstalleerd". De bouw op GitHub ondertekent
+  de APK nu zelf met de vaste sleutel en controleert dat. De run toont de vingerafdruk
+  bij *Annotations* ("Ondertekening").
 
 # v0.5.0 - 29-11-2026
 
