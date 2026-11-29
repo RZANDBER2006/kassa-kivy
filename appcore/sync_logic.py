@@ -8,8 +8,31 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app_config import get_sync_archive_dir, get_sync_export_dir, get_sync_import_dir
+from app_config import (
+    APP_MODE,
+    APP_MODE_TABLET,
+    get_sync_archive_dir,
+    get_sync_export_dir,
+    get_sync_import_dir,
+)
 from appcore.database import Database
+
+
+class SalesImportResult(tuple):
+    """(archived_path, imported_count) met extra tellers.
+
+    Blijft een tuple van twee, zodat bestaande aanroepen `path, count = ...`
+    gewoon blijven werken.
+    """
+
+    duplicates: int = 0
+    conflicts: int = 0
+
+    def __new__(cls, path: Path, imported: int, duplicates: int, conflicts: int):
+        obj = super().__new__(cls, (path, imported))
+        obj.duplicates = duplicates
+        obj.conflicts = conflicts
+        return obj
 
 
 def export_pending_sales_to_json(
@@ -99,10 +122,13 @@ def export_catalog_updates_to_json(
 
     payload: dict[str, Any] = {
         "export_type": "catalog_sync",
-        "schema_version": 1,
+        "schema_version": 2,
         "exported_at": exported_at,
         "products_count": len(products),
         "products": products,
+        # Bevestiging voor de tablet: deze verkopen zijn op Windows binnen.
+        # De tablet markeert ze als gesynchroniseerd en exporteert ze niet opnieuw.
+        "synced_sale_uuids": db.get_all_sale_uuids(),
     }
 
     sync_run_id = db.create_sync_run(
@@ -147,7 +173,8 @@ def import_sales_from_tablet_json(
     import_dir: Path | None = None,
     archive_dir: Path | None = None,
     import_file: Path | None = None,
-) -> tuple[Path, int]:
+    deduct_stock: bool = True,
+) -> SalesImportResult:
     if import_file is not None:
         file_path = Path(import_file)
         if not file_path.exists() or not file_path.is_file():
@@ -203,26 +230,23 @@ def import_sales_from_tablet_json(
             raise ValueError("Verkoopbestand bevat geen geldige verkooplijst.")
 
         imported_count = 0
+        duplicate_count = 0
+        conflict_count = 0
 
         for sale_data in sales:
             if not isinstance(sale_data, dict):
                 continue
-
-            sale_uuid = str(sale_data.get("uuid", "")).strip()
-            if not sale_uuid:
+            if not str(sale_data.get("uuid", "")).strip():
                 continue
 
-            if db.has_sale_with_uuid(sale_uuid):
-                continue
-
-            sale_id = db.import_sale_from_sync(sale_data)
-
-            items = sale_data.get("items", [])
-            if not isinstance(items, list):
-                raise ValueError("Verkoopbestand bevat een ongeldige itemlijst.")
-
-            db.import_sale_items_from_sync(sale_id, items)
-            imported_count += 1
+            result = db.import_synced_sale(sale_data, deduct_stock=deduct_stock)
+            if result == "imported":
+                imported_count += 1
+            elif result == "conflict_imported":
+                imported_count += 1
+                conflict_count += 1
+            else:
+                duplicate_count += 1
 
         db.register_imported_file(file_path.name, file_hash, "sales_from_tablet")
         db.set_setting(
@@ -238,13 +262,22 @@ def import_sales_from_tablet_json(
             )
         shutil.move(str(file_path), str(archived_path))
 
+        message = (
+            f"Verkopen geïmporteerd uit {archived_path.name}: {imported_count} nieuw, "
+            f"{duplicate_count} al bekend"
+        )
+        if conflict_count:
+            message += (
+                f", {conflict_count} met een dubbel verkoopnummer "
+                "(wel geïmporteerd onder een eigen nummer)"
+            )
         db.finish_sync_run(
             sync_run_id,
             status="success",
-            message=f"Verkopen geïmporteerd uit {archived_path.name}",
+            message=message,
             records_count=imported_count,
         )
-        return archived_path, imported_count
+        return SalesImportResult(archived_path, imported_count, duplicate_count, conflict_count)
 
     except Exception as exc:
         db.finish_sync_run(
@@ -261,7 +294,18 @@ def import_catalog_updates_from_json(
     import_dir: Path | None = None,
     archive_dir: Path | None = None,
     import_file: Path | None = None,
+    reconcile_pending_sales: bool | None = None,
+    move_to_archive: bool = True,
 ) -> tuple[Path, int]:
+    """Importeer een catalogus-update.
+
+    move_to_archive=False gebruikt de tablet: die leest een tijdelijke kopie van
+    het bestand op de Drive. Het origineel kan de app niet verplaatsen, dus het
+    verplaatsen van de kopie zou alleen een misleidende melding opleveren.
+    """
+    if reconcile_pending_sales is None:
+        reconcile_pending_sales = APP_MODE == APP_MODE_TABLET
+
     if import_file is not None:
         file_path = Path(import_file)
         if not file_path.exists() or not file_path.is_file():
@@ -277,11 +321,18 @@ def import_catalog_updates_from_json(
         file_path = json_files[0]
         target_archive_dir = Path(archive_dir) if archive_dir else get_sync_archive_dir()
 
-    target_archive_dir.mkdir(parents=True, exist_ok=True)
+    if move_to_archive:
+        target_archive_dir.mkdir(parents=True, exist_ok=True)
 
     file_hash = _sha256_file(file_path)
 
     if db.has_imported_file(file_path.name, file_hash):
+        if not move_to_archive:
+            imported_at = db.get_imported_file_date(file_path.name, file_hash)
+            raise ValueError(
+                f"Dit updatebestand is al ingelezen op {imported_at}. Er is niets veranderd. "
+                "Wil je de nieuwste voorraad? Exporteer dan op Windows een nieuw updatebestand."
+            )
         archived_path = target_archive_dir / file_path.name
         if archived_path.exists():
             archived_path = (
@@ -317,19 +368,29 @@ def import_catalog_updates_from_json(
             db.upsert_product_from_sync(product_data)
             imported_count += 1
 
+        synced_sale_uuids = payload.get("synced_sale_uuids")
+        if reconcile_pending_sales and isinstance(synced_sale_uuids, list):
+            db.mark_sales_as_synced([str(value) for value in synced_sale_uuids])
+            # De voorraad uit de catalogus kent alleen de verkopen die Windows al
+            # heeft. Wat daarna op de tablet verkocht is, gaat er weer af.
+            db.subtract_pending_sales_from_stock()
+
         db.register_imported_file(file_path.name, file_hash, "catalog")
         db.set_setting(
             "last_catalog_import_at",
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         )
 
-        archived_path = target_archive_dir / file_path.name
-        if archived_path.exists():
-            archived_path = (
-                target_archive_dir
-                / f"{file_path.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{file_path.suffix}"
-            )
-        shutil.move(str(file_path), str(archived_path))
+        if move_to_archive:
+            archived_path = target_archive_dir / file_path.name
+            if archived_path.exists():
+                archived_path = (
+                    target_archive_dir
+                    / f"{file_path.stem}_{datetime.now().strftime('%Y%m%d_%H%M%S')}{file_path.suffix}"
+                )
+            shutil.move(str(file_path), str(archived_path))
+        else:
+            archived_path = file_path
 
         db.finish_sync_run(
             sync_run_id,

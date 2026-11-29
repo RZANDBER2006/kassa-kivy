@@ -2,12 +2,20 @@
 from __future__ import annotations
 
 import csv
+import re
 import sqlite3
-from datetime import datetime, timedelta
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app_config import DEFAULT_PIN_FEE_PCT
 from appcore.models import CartItem, Product
+
+
+def _now_text() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
 
 class Database:
     def __init__(self, db_path: Path) -> None:
@@ -46,7 +54,7 @@ class Database:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     receipt_number TEXT DEFAULT '',
                     total REAL NOT NULL CHECK(total >= 0),
-                    profit REAL NOT NULL DEFAULT 0 CHECK(profit >= 0),
+                    profit REAL NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     payment_method TEXT NOT NULL DEFAULT 'Pin',
                     received_amount REAL NOT NULL DEFAULT 0,
@@ -67,7 +75,7 @@ class Database:
                     unit_vat_rate REAL NOT NULL DEFAULT 0 CHECK(unit_vat_rate >= 0),
                     quantity INTEGER NOT NULL CHECK(quantity > 0),
                     line_total REAL NOT NULL CHECK(line_total >= 0),
-                    line_profit REAL NOT NULL DEFAULT 0 CHECK(line_profit >= 0)
+                    line_profit REAL NOT NULL DEFAULT 0
                 )
                 """
             )
@@ -259,6 +267,29 @@ class Database:
                     """
                 )
 
+            # v0.5.0: pinkosten, statiegeld en product-uuid in verkoopregels.
+            pin_fee_added = "pin_fee" not in sales_columns
+            if pin_fee_added:
+                self.conn.execute("ALTER TABLE sales ADD COLUMN pin_fee REAL NOT NULL DEFAULT 0")
+            if "product_uuid" not in sale_item_columns:
+                self.conn.execute("ALTER TABLE sale_items ADD COLUMN product_uuid TEXT DEFAULT ''")
+            if "deposit" not in product_columns:
+                self.conn.execute("ALTER TABLE products ADD COLUMN deposit REAL NOT NULL DEFAULT 0")
+            if "deposit_per_unit" not in stock_movement_columns:
+                self.conn.execute(
+                    "ALTER TABLE stock_movements ADD COLUMN deposit_per_unit REAL NOT NULL DEFAULT 0"
+                )
+            self.conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS deposit_returns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    amount REAL NOT NULL,
+                    created_at TEXT NOT NULL,
+                    note TEXT DEFAULT ''
+                )
+                """
+            )
+
             device_row = self.conn.execute(
                 "SELECT value FROM app_settings WHERE key = 'device_id'"
             ).fetchone()
@@ -394,15 +425,107 @@ class Database:
                 WHERE COALESCE(uuid, '') = ''
                 """
             )
-            
-            #duplicate_skus = self.get_duplicate_skus()
-            #if duplicate_skus:
-                #print("[WAARSCHUWING] Dubbele SKU's gevonden:")
-                #for row in duplicate_skus:
-                    #print(
-                        #f"  SKU={row['sku']} | aantal={row['item_count']} | artikelen={row['product_names']}"
-                    #)
-    
+
+            if pin_fee_added:
+                # Bestaande pinbonnen krijgen met terugwerkende kracht het standaardtarief.
+                self.conn.execute(
+                    """
+                    UPDATE sales
+                    SET pin_fee = ROUND(total * ? / 100.0, 4)
+                    WHERE payment_method = 'Pin'
+                    """,
+                    (self.get_pin_fee_pct(),),
+                )
+
+        self._drop_profit_checks()
+
+    def _drop_profit_checks(self) -> None:
+        """Verwijder CHECK(profit >= 0) uit oudere tabellen.
+
+        Een verkoop onder de kostprijs (bijv. na een duurdere inkoop) moet gewoon
+        kunnen; met deze CHECK liep het afrekenen vast op een IntegrityError.
+        SQLite kan een CHECK niet los verwijderen, dus de tabel wordt herbouwd.
+        """
+        pattern = re.compile(r"\s*CHECK\s*\(\s*(?:line_)?profit\s*>=\s*0\s*\)", re.IGNORECASE)
+
+        for table in ("sales", "sale_items"):
+            row = self.conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ).fetchone()
+            if row is None or not pattern.search(str(row["sql"])):
+                continue
+
+            new_sql = pattern.sub("", str(row["sql"]))
+            new_sql = re.sub(
+                rf"^\s*CREATE TABLE\s+{table}\b",
+                f"CREATE TABLE {table}__new",
+                new_sql,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+            columns = [
+                str(col["name"])
+                for col in self.conn.execute(f"PRAGMA table_info({table})").fetchall()
+            ]
+            column_list = ", ".join(columns)
+
+            with self.conn:
+                self.conn.execute(new_sql)
+                self.conn.execute(
+                    f"INSERT INTO {table}__new ({column_list}) SELECT {column_list} FROM {table}"
+                )
+                self.conn.execute(f"DROP TABLE {table}")
+                self.conn.execute(f"ALTER TABLE {table}__new RENAME TO {table}")
+
+    # ------------------------------------------------------------------
+    # Instellingen en apparaat
+    # ------------------------------------------------------------------
+
+    def get_pin_fee_pct(self) -> float:
+        row = self.conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'pin_fee_pct'"
+        ).fetchone()
+        if row is None:
+            return DEFAULT_PIN_FEE_PCT
+        try:
+            return float(str(row["value"]).replace(",", "."))
+        except ValueError:
+            return DEFAULT_PIN_FEE_PCT
+
+    def set_pin_fee_pct(self, pct: float) -> None:
+        if pct < 0 or pct > 20:
+            raise ValueError("Pinkosten moeten tussen 0 en 20% liggen.")
+        self.set_setting("pin_fee_pct", f"{pct:g}")
+
+    def calculate_pin_fee(self, total: float, payment_method: str) -> float:
+        if payment_method != "Pin":
+            return 0.0
+        return round(float(total) * self.get_pin_fee_pct() / 100.0, 4)
+
+    def get_device_id(self) -> str:
+        return self.get_setting("device_id", "onbekend").strip() or "onbekend"
+
+    def ensure_windows_device_id(self) -> None:
+        """Geef de Windows-database een eigen device-id.
+
+        In 2026 had Windows dezelfde id als de tablet (de database was ooit
+        gekopieerd). Verkopen die op de pc werden aangeslagen konden daardoor
+        hetzelfde nummer krijgen als een tabletverkoop.
+        """
+        device_id = self.get_device_id()
+        if not device_id.startswith("windows-"):
+            self.set_setting("device_id", f"windows-{datetime.now().strftime('%Y%m%d%H%M%S')}")
+
+    def backup_to(self, target_file: Path) -> None:
+        target_file = Path(target_file)
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target = sqlite3.connect(target_file)
+        try:
+            self.conn.backup(target)
+        finally:
+            target.close()
+
     def _next_receipt_number(self) -> str:
         period = datetime.now().strftime("%y%m")
         with self.conn:
@@ -435,9 +558,10 @@ class Database:
         query = """
             SELECT
                 id, handle, sku, name, category, description, price, cost,
-                barcode, stock, track_stock, tax_enabled, image_path, available_for_sale
+                barcode, stock, track_stock, tax_enabled, image_path, available_for_sale,
+                deposit
             FROM products
-            WHERE 1 = 1
+            WHERE COALESCE(deleted, 0) = 0
         """
         params: list[str] = []
 
@@ -491,7 +615,8 @@ class Database:
                 updated_at,
                 sync_status,
                 last_synced_at,
-                deleted
+                deleted,
+                deposit
             FROM products
             WHERE deleted = 0
             ORDER BY
@@ -524,6 +649,7 @@ class Database:
                     "sync_status": str(row["sync_status"] or "").strip(),
                     "last_synced_at": str(row["last_synced_at"] or "").strip(),
                     "deleted": bool(int(row["deleted"] or 0)),
+                    "deposit": float(row["deposit"] or 0),
                 }
             )
 
@@ -535,6 +661,7 @@ class Database:
             SELECT DISTINCT category
             FROM products
             WHERE TRIM(COALESCE(category, '')) != ''
+              AND COALESCE(deleted, 0) = 0
         """
         if only_available_for_sale:
             query += " AND available_for_sale = 1"
@@ -547,7 +674,8 @@ class Database:
             """
             SELECT
                 id, handle, sku, name, category, description, price, cost,
-                barcode, stock, track_stock, tax_enabled, image_path, available_for_sale
+                barcode, stock, track_stock, tax_enabled, image_path, available_for_sale,
+                deposit
             FROM products
             WHERE id = ?
             """,
@@ -645,71 +773,6 @@ class Database:
         ).fetchone()
         return row is not None
 
-    def import_sale_from_sync(self, sale_data: dict[str, Any]) -> int:
-        sale_uuid = str(sale_data.get("uuid", "")).strip()
-        if not sale_uuid:
-            raise ValueError("Verkoop mist uuid.")
-
-        if self.has_sale_with_uuid(sale_uuid):
-            row = self.conn.execute(
-                """
-                SELECT id
-                FROM sales
-                WHERE uuid = ?
-                """,
-                (sale_uuid,),
-            ).fetchone()
-            if row is None:
-                raise ValueError("Bestaande verkoop kon niet worden opgehaald.")
-            return int(row["id"])
-
-        created_at = str(sale_data.get("created_at", "")).strip()
-        updated_at = str(sale_data.get("updated_at", "")).strip()
-        synced_at = str(sale_data.get("synced_at", "")).strip()
-        now_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        if not created_at:
-            created_at = now_text
-        if not updated_at:
-            updated_at = created_at
-        if not synced_at:
-            synced_at = now_text
-
-        with self.conn:
-            cursor = self.conn.execute(
-                """
-                INSERT INTO sales (
-                    uuid,
-                    device_id,
-                    receipt_number,
-                    total,
-                    profit,
-                    created_at,
-                    payment_method,
-                    received_amount,
-                    change_amount,
-                    updated_at,
-                    sync_status,
-                    synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    sale_uuid,
-                    str(sale_data.get("device_id", "")).strip(),
-                    str(sale_data.get("receipt_number", "")).strip(),
-                    float(sale_data.get("total", 0) or 0),
-                    float(sale_data.get("profit", 0) or 0),
-                    created_at,
-                    str(sale_data.get("payment_method", "Pin")).strip() or "Pin",
-                    float(sale_data.get("received_amount", 0) or 0),
-                    float(sale_data.get("change_amount", 0) or 0),
-                    updated_at,
-                    "synced",
-                    synced_at,
-                ),
-            )
-        return int(cursor.lastrowid)
-    
     def get_payment_summary_range(
         self,
         date_from: str,
@@ -751,290 +814,6 @@ class Database:
 
         return summary
 
-    def import_sale_items_from_sync(self, sale_id: int, items: list[dict[str, Any]]) -> None:
-        if sale_id <= 0:
-            raise ValueError("Ongeldige sale_id.")
-        if not items:
-            return
-
-        sale_row = self.conn.execute(
-            """
-            SELECT uuid
-            FROM sales
-            WHERE id = ?
-            """,
-            (sale_id,),
-        ).fetchone()
-        if sale_row is None:
-            raise ValueError("Bijbehorende verkoop niet gevonden.")
-
-        sale_uuid = str(sale_row["uuid"] or "").strip()
-        now_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        rows_to_insert: list[tuple[Any, ...]] = []
-
-        for item in items:
-            item_uuid = str(item.get("uuid", "")).strip()
-            updated_at = str(item.get("updated_at", "")).strip() or now_text
-
-            if item_uuid:
-                existing_item = self.conn.execute(
-                    """
-                    SELECT id
-                    FROM sale_items
-                    WHERE uuid = ?
-                    """,
-                    (item_uuid,),
-                ).fetchone()
-                if existing_item is not None:
-                    continue
-
-            rows_to_insert.append(
-                (
-                    sale_id,
-                    int(item.get("product_id", 0) or 0),
-                    str(item.get("product_name", "")).strip(),
-                    float(item.get("unit_price", 0) or 0),
-                    float(item.get("unit_cost", 0) or 0),
-                    int(bool(item.get("unit_tax_enabled", False))),
-                    float(item.get("unit_vat_rate", 0) or 0),
-                    int(item.get("quantity", 0) or 0),
-                    float(item.get("line_total", 0) or 0),
-                    float(item.get("line_profit", 0) or 0),
-                    item_uuid,
-                    sale_uuid or str(item.get("sale_uuid", "")).strip(),
-                    updated_at,
-                )
-            )
-
-        if not rows_to_insert:
-            return
-
-        with self.conn:
-            self.conn.executemany(
-                """
-                INSERT INTO sale_items (
-                    sale_id,
-                    product_id,
-                    product_name,
-                    unit_price,
-                    unit_cost,
-                    unit_tax_enabled,
-                    unit_vat_rate,
-                    quantity,
-                    line_total,
-                    line_profit,
-                    uuid,
-                    sale_uuid,
-                    updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                rows_to_insert,
-            )
-
-    def get_margin_report_by_month(self, year: int) -> list[sqlite3.Row]:
-        start_at, end_at = self._period_bounds(year, None)
-        return self.conn.execute(
-            """
-            SELECT
-                substr(s.created_at, 1, 7) AS month_key,
-                p.name AS product_name,
-                COALESCE(SUM(si.quantity), 0) AS quantity_sold,
-                COALESCE(SUM(si.line_total), 0) AS revenue,
-                COALESCE(SUM(si.unit_cost * si.quantity), 0) AS cost_total,
-                COALESCE(SUM(si.line_profit), 0) AS profit
-            FROM sale_items si
-            JOIN sales s ON s.id = si.sale_id
-            LEFT JOIN products p ON p.id = si.product_id
-            WHERE s.created_at >= ? AND s.created_at <= ?
-            GROUP BY substr(s.created_at, 1, 7), p.id, p.name
-            ORDER BY month_key ASC, quantity_sold DESC, revenue DESC, product_name COLLATE NOCASE
-            """,
-            (start_at, end_at),
-        ).fetchall()
-        
-    def _get_device_id(self) -> str:
-        row = self.conn.execute(
-            """
-            SELECT value
-            FROM settings
-            WHERE key = 'device_id'
-            """
-        ).fetchone()
-
-        value = str(row["value"]).strip() if row and row["value"] is not None else ""
-        if value:
-            return value
-
-        device_id = f"device-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-        with self.conn:
-            self.conn.execute(
-                """
-                INSERT INTO settings (key, value)
-                VALUES ('device_id', ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
-                """,
-                (device_id,),
-            )
-        return device_id
-
-
-    def create_sale(
-        self,
-        cart_items: list[CartItem],
-        total: float,
-        payment_method: str,
-        received_amount: float,
-        change_amount: float,
-    ) -> int:
-        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        profit = sum(item.line_profit for item in cart_items)
-        receipt_number = self._next_receipt_number()
-
-        device_row = self.conn.execute(
-            "SELECT value FROM app_settings WHERE key = 'device_id'"
-        ).fetchone()
-        device_id = str(device_row["value"]).strip() if device_row else "tablet-onbekend"
-
-        with self.conn:
-            cursor = self.conn.execute(
-                """
-                INSERT INTO sales (
-                    device_id,
-                    receipt_number,
-                    total,
-                    profit,
-                    created_at,
-                    payment_method,
-                    received_amount,
-                    change_amount,
-                    updated_at,
-                    sync_status,
-                    synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    device_id,
-                    receipt_number,
-                    total,
-                    profit,
-                    created_at,
-                    payment_method,
-                    received_amount,
-                    change_amount,
-                    created_at,
-                    "pending",
-                    "",
-                ),
-            )
-            sale_id = int(cursor.lastrowid)
-            sale_uuid = f"{device_id}-sale-{sale_id}"
-
-            self.conn.execute(
-                """
-                UPDATE sales
-                SET uuid = ?
-                WHERE id = ?
-                """,
-                (sale_uuid, sale_id),
-            )
-
-            self.conn.executemany(
-                """
-                INSERT INTO sale_items (
-                    sale_id,
-                    product_id,
-                    product_name,
-                    unit_price,
-                    unit_cost,
-                    unit_tax_enabled,
-                    unit_vat_rate,
-                    quantity,
-                    line_total,
-                    line_profit,
-                    uuid,
-                    sale_uuid,
-                    updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    (
-                        sale_id,
-                        item.product_id,
-                        item.name,
-                        item.price,
-                        item.cost,
-                        int(item.tax_enabled),
-                        float(item.vat_rate),
-                        item.quantity,
-                        item.line_total,
-                        item.line_profit,
-                        f"{device_id}-sale-item-{sale_id}-{index}",
-                        sale_uuid,
-                        created_at,
-                    )
-                    for index, item in enumerate(cart_items, start=1)
-                ],
-            )
-
-            for item in cart_items:
-                row = self.conn.execute(
-                    "SELECT stock, track_stock FROM products WHERE id = ?",
-                    (item.product_id,),
-                ).fetchone()
-                if row and int(row["track_stock"]) == 1:
-                    new_stock = max(int(row["stock"]) - item.quantity, 0)
-                    self.conn.execute(
-                        "UPDATE products SET stock = ? WHERE id = ?",
-                        (new_stock, item.product_id),
-                    )
-
-        return sale_id
-    
-    def register_purchase(
-        self,
-        product_id: int,
-        quantity: int,
-        unit_cost: float,
-        note: str,
-        created_at: str,
-    ) -> None:
-        if quantity <= 0:
-            raise ValueError("Aantal moet groter zijn dan 0.")
-        if unit_cost < 0:
-            raise ValueError("Kostprijs mag niet negatief zijn.")
-
-        product = self.get_product_by_id(product_id)
-        if product is None:
-            raise ValueError("Artikel niet gevonden.")
-
-        new_stock = product.stock + quantity
-
-        with self.conn:
-            self.conn.execute(
-                """
-                UPDATE products
-                SET stock = ?, cost = ?
-                WHERE id = ?
-                """,
-                (new_stock, float(unit_cost), product_id),
-            )
-            self.conn.execute(
-                """
-                INSERT INTO stock_movements (
-                    product_id, movement_type, quantity, unit_cost, note, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    product_id,
-                    "inkoop",
-                    int(quantity),
-                    float(unit_cost),
-                    note.strip(),
-                    created_at,
-                ),
-            )
-
     def get_stock_movements(
         self,
         limit: int = 25,
@@ -1050,6 +829,7 @@ class Database:
                 p.name AS product_name,
                 sm.quantity,
                 sm.unit_cost,
+                sm.deposit_per_unit,
                 sm.note,
                 sm.created_at
             FROM stock_movements sm
@@ -1127,30 +907,6 @@ class Database:
                 (image_path.strip(), product_id),
             )
 
-    def adjust_stock(self, product_id: int, delta: int) -> None:
-        product = self.get_product_by_id(product_id)
-        if product is None:
-            raise ValueError("Artikel niet gevonden.")
-
-        new_stock = max(product.stock + delta, 0)
-        with self.conn:
-            self.conn.execute(
-                "UPDATE products SET stock = ? WHERE id = ?",
-                (new_stock, product_id),
-            )
-    def _period_bounds(self, year: int, month: int | None = None) -> tuple[str, str]:
-        if month is None:
-            start = datetime(year, 1, 1, 0, 0, 0)
-            end = datetime(year, 12, 31, 23, 59, 59)
-        else:
-            start = datetime(year, month, 1, 0, 0, 0)
-            if month == 12:
-                end = datetime(year, 12, 31, 23, 59, 59)
-            else:
-                next_month = datetime(year, month + 1, 1, 0, 0, 0)
-                end = next_month - timedelta(seconds=1)
-        return start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S")
-
     def _date_range_bounds(self, date_from: str, date_to: str) -> tuple[str, str]:
         start_at = f"{date_from.strip()} 00:00:00"
         end_at = f"{date_to.strip()} 23:59:59"
@@ -1173,29 +929,6 @@ class Database:
 
         return [dict(row) for row in rows]
     
-    def get_sales_report_per_product(
-        self,
-        year: int,
-        month: int | None = None,
-    ) -> list[sqlite3.Row]:
-        start_at, end_at = self._period_bounds(year, month)
-        return self.conn.execute(
-            """
-            SELECT
-                p.name AS product_name,
-                COALESCE(SUM(si.quantity), 0) AS quantity_sold,
-                COALESCE(SUM(si.line_total), 0) AS revenue,
-                COALESCE(SUM(si.line_profit), 0) AS profit
-            FROM sale_items si
-            JOIN sales s ON s.id = si.sale_id
-            LEFT JOIN products p ON p.id = si.product_id
-            WHERE s.created_at >= ? AND s.created_at <= ?
-            GROUP BY p.id, p.name
-            ORDER BY revenue DESC, product_name COLLATE NOCASE
-            """,
-            (start_at, end_at),
-        ).fetchall()
-        
     def get_sales_report_per_product_range(
         self,
         date_from: str,
@@ -1220,78 +953,6 @@ class Database:
             (start_at, end_at),
         ).fetchall()
 
-    def get_purchase_report(
-        self,
-        year: int,
-        month: int | None = None,
-    ) -> list[sqlite3.Row]:
-        start_at, end_at = self._period_bounds(year, month)
-        return self.conn.execute(
-            """
-            SELECT
-                p.name AS product_name,
-                COALESCE(SUM(sm.quantity), 0) AS quantity_bought,
-                COALESCE(SUM(sm.quantity * sm.unit_cost), 0) AS purchase_total
-            FROM stock_movements sm
-            JOIN products p ON p.id = sm.product_id
-            WHERE sm.movement_type = 'inkoop'
-              AND sm.created_at >= ?
-              AND sm.created_at <= ?
-            GROUP BY p.id, p.name
-            ORDER BY purchase_total DESC, product_name COLLATE NOCASE
-            """,
-            (start_at, end_at),
-        ).fetchall()
-        
-    def get_purchase_report_range(
-        self,
-        date_from: str,
-        date_to: str,
-    ) -> list[sqlite3.Row]:
-        start_at, end_at = self._date_range_bounds(date_from, date_to)
-
-        return self.conn.execute(
-            """
-            SELECT
-                p.name AS product_name,
-                COALESCE(SUM(sm.quantity), 0) AS quantity_bought,
-                COALESCE(SUM(sm.quantity * sm.unit_cost), 0) AS purchase_total
-            FROM stock_movements sm
-            JOIN products p ON p.id = sm.product_id
-            WHERE sm.movement_type = 'inkoop'
-            AND sm.created_at >= ?
-            AND sm.created_at <= ?
-            GROUP BY p.id, p.name
-            ORDER BY purchase_total DESC, product_name COLLATE NOCASE
-            """,
-            (start_at, end_at),
-        ).fetchall()
-    
-    def get_sales_report_per_product_range_by_month(
-        self,
-        date_from: str,
-        date_to: str,
-    ) -> list[sqlite3.Row]:
-        start_at, end_at = self._date_range_bounds(date_from, date_to)
-
-        return self.conn.execute(
-            """
-            SELECT
-                substr(s.created_at, 1, 7) AS month_key,
-                p.name AS product_name,
-                COALESCE(SUM(si.quantity), 0) AS quantity_sold,
-                COALESCE(SUM(si.line_total), 0) AS revenue,
-                COALESCE(SUM(si.line_profit), 0) AS profit
-            FROM sale_items si
-            JOIN sales s ON s.id = si.sale_id
-            LEFT JOIN products p ON p.id = si.product_id
-            WHERE s.created_at >= ? AND s.created_at <= ?
-            GROUP BY substr(s.created_at, 1, 7), p.id, p.name
-            ORDER BY month_key ASC, quantity_sold DESC, revenue DESC, product_name COLLATE NOCASE
-            """,
-            (start_at, end_at),
-        ).fetchall()
-    
     def get_total_purchase_booked_range(
         self,
         date_from: str,
@@ -1313,30 +974,6 @@ class Database:
 
         return float(row["total_purchase"] or 0)
 
-    def get_margin_report(
-        self,
-        year: int,
-        month: int | None = None,
-    ) -> list[sqlite3.Row]:
-        start_at, end_at = self._period_bounds(year, month)
-        return self.conn.execute(
-            """
-            SELECT
-                p.name AS product_name,
-                COALESCE(SUM(si.quantity), 0) AS quantity_sold,
-                COALESCE(SUM(si.line_total), 0) AS revenue,
-                COALESCE(SUM(si.unit_cost * si.quantity), 0) AS cost_total,
-                COALESCE(SUM(si.line_profit), 0) AS profit
-            FROM sale_items si
-            JOIN sales s ON s.id = si.sale_id
-            LEFT JOIN products p ON p.id = si.product_id
-            WHERE s.created_at >= ? AND s.created_at <= ?
-            GROUP BY p.id, p.name
-            ORDER BY profit DESC, product_name COLLATE NOCASE
-            """,
-            (start_at, end_at),
-        ).fetchall()
-        
     def get_margin_report_range(
         self,
         date_from: str,
@@ -1488,6 +1125,7 @@ class Database:
                     sale_id,
                     sale_uuid,
                     product_id,
+                    product_uuid,
                     product_name,
                     unit_price,
                     unit_cost,
@@ -1513,6 +1151,7 @@ class Database:
                         "sale_id": int(item_row["sale_id"]),
                         "sale_uuid": str(item_row["sale_uuid"] or ""),
                         "product_id": int(item_row["product_id"]),
+                        "product_uuid": str(item_row["product_uuid"] or ""),
                         "product_name": str(item_row["product_name"] or ""),
                         "unit_price": float(item_row["unit_price"]),
                         "unit_cost": float(item_row["unit_cost"]),
@@ -1546,46 +1185,28 @@ class Database:
 
         return pending_sales
 
-    def mark_sales_as_synced(self, sale_uuids: list[str]) -> None:
-        clean_uuids = [uuid.strip() for uuid in sale_uuids if uuid.strip()]
+    def mark_sales_as_synced(self, sale_uuids: list[str]) -> int:
+        clean_uuids = sorted({value.strip() for value in sale_uuids if value and value.strip()})
         if not clean_uuids:
-            return
+            return 0
 
-        synced_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        placeholders = ",".join("?" for _ in clean_uuids)
-
+        synced_at = _now_text()
+        changed = 0
         with self.conn:
-            self.conn.execute(
-                f"""
-                UPDATE sales
-                SET
-                    sync_status = 'synced',
-                    synced_at = ?,
-                    updated_at = ?
-                WHERE uuid IN ({placeholders})
-                """,
-                (synced_at, synced_at, *clean_uuids),
-            )
-
-    def mark_sales_as_sync_error(self, sale_uuids: list[str], message: str = "") -> None:
-        clean_uuids = [uuid.strip() for uuid in sale_uuids if uuid.strip()]
-        if not clean_uuids:
-            return
-
-        updated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        placeholders = ",".join("?" for _ in clean_uuids)
-
-        with self.conn:
-            self.conn.execute(
-                f"""
-                UPDATE sales
-                SET
-                    sync_status = 'error',
-                    updated_at = ?
-                WHERE uuid IN ({placeholders})
-                """,
-                (updated_at, *clean_uuids),
-            )
+            for start in range(0, len(clean_uuids), 500):
+                chunk = clean_uuids[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                cursor = self.conn.execute(
+                    f"""
+                    UPDATE sales
+                    SET sync_status = 'synced', synced_at = ?, updated_at = ?
+                    WHERE uuid IN ({placeholders})
+                      AND COALESCE(sync_status, 'pending') != 'synced'
+                    """,
+                    (synced_at, synced_at, *chunk),
+                )
+                changed += cursor.rowcount
+        return changed
 
     def count_pending_sales_for_sync(self) -> int:
         row = self.conn.execute(
@@ -1607,6 +1228,19 @@ class Database:
             (file_name, file_hash),
         ).fetchone()
         return row is not None
+
+    def get_imported_file_date(self, file_name: str, file_hash: str) -> str:
+        row = self.conn.execute(
+            """
+            SELECT imported_at
+            FROM imported_files
+            WHERE file_name = ? AND file_hash = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (file_name, file_hash),
+        ).fetchone()
+        return str(row["imported_at"]) if row else "onbekende datum"
 
     def register_imported_file(self, file_name: str, file_hash: str, import_type: str) -> None:
         imported_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1663,13 +1297,26 @@ class Database:
             "sync_status": "synced",
             "last_synced_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "deleted": int(bool(product_data.get("deleted", False))),
+            "deposit": float(product_data.get("deposit", 0) or 0),
         }
+
+        # Nieuw artikel: probeer hetzelfde id te gebruiken als op het andere
+        # apparaat, zodat id's op tablet en Windows gelijk blijven lopen.
+        preferred_id: int | None = None
+        if row is None:
+            try:
+                candidate_id = int(product_data.get("id", 0) or 0)
+            except (TypeError, ValueError):
+                candidate_id = 0
+            if candidate_id > 0 and self.get_product_by_id(candidate_id) is None:
+                preferred_id = candidate_id
 
         with self.conn:
             if row is None:
                 self.conn.execute(
                     """
                     INSERT INTO products (
+                        id,
                         handle,
                         sku,
                         name,
@@ -1687,10 +1334,12 @@ class Database:
                         updated_at,
                         sync_status,
                         last_synced_at,
-                        deleted
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        deleted,
+                        deposit
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        preferred_id,
                         values["handle"],
                         values["sku"],
                         values["name"],
@@ -1709,6 +1358,7 @@ class Database:
                         values["sync_status"],
                         values["last_synced_at"],
                         values["deleted"],
+                        values["deposit"],
                     ),
                 )
             else:
@@ -1733,7 +1383,8 @@ class Database:
                         updated_at = ?,
                         sync_status = ?,
                         last_synced_at = ?,
-                        deleted = ?
+                        deleted = ?,
+                        deposit = ?
                     WHERE id = ?
                     """,
                     (
@@ -1755,6 +1406,7 @@ class Database:
                         values["sync_status"],
                         values["last_synced_at"],
                         values["deleted"],
+                        values["deposit"],
                         int(row["id"]),
                     ),
                 )
@@ -1775,6 +1427,7 @@ class Database:
         image_path: str = "",
         available_for_sale: bool = True,
         handle: str = "",
+        deposit: float = 0.0,
     ) -> int:
         clean_name = name.strip()
         clean_sku = sku.strip()
@@ -1794,6 +1447,8 @@ class Database:
             raise ValueError("Kostprijs mag niet negatief zijn.")
         if stock < 0:
             raise ValueError("Voorraad mag niet negatief zijn.")
+        if deposit < 0:
+            raise ValueError("Statiegeld mag niet negatief zijn.")
 
         existing_sku = self.conn.execute(
             "SELECT id FROM products WHERE COALESCE(sku, '') = ?",
@@ -1825,8 +1480,9 @@ class Database:
                     updated_at,
                     sync_status,
                     last_synced_at,
-                    deleted
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    deleted,
+                    deposit
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clean_handle,
@@ -1847,10 +1503,11 @@ class Database:
                     "pending",
                     "",
                     0,
+                    float(deposit),
                 ),
             )
             product_id = int(cursor.lastrowid)
-            product_uuid = f"product-{product_id}"
+            product_uuid = f"product-{uuid.uuid4().hex}"
             self.conn.execute(
                 "UPDATE products SET uuid = ? WHERE id = ?",
                 (product_uuid, product_id),
@@ -1876,6 +1533,7 @@ class Database:
         image_path: str = "",
         available_for_sale: bool = True,
         handle: str = "",
+        deposit: float = 0.0,
     ) -> None:
         product = self.get_product_by_id(product_id)
         if product is None:
@@ -1899,6 +1557,8 @@ class Database:
             raise ValueError("Kostprijs mag niet negatief zijn.")
         if stock < 0:
             raise ValueError("Voorraad mag niet negatief zijn.")
+        if deposit < 0:
+            raise ValueError("Statiegeld mag niet negatief zijn.")
 
         existing_sku = self.conn.execute(
             """
@@ -1931,6 +1591,7 @@ class Database:
                     tax_enabled = ?,
                     image_path = ?,
                     available_for_sale = ?,
+                    deposit = ?,
                     updated_at = ?,
                     sync_status = 'pending'
                 WHERE id = ?
@@ -1949,6 +1610,7 @@ class Database:
                     int(tax_enabled),
                     clean_image_path,
                     int(available_for_sale),
+                    float(deposit),
                     now_text,
                     product_id,
                 ),
@@ -2007,6 +1669,595 @@ class Database:
             "items_sold": int(items_row["items_sold"]),
         }
     
+    # ------------------------------------------------------------------
+    # Verkopen
+    # ------------------------------------------------------------------
+
+    def create_sale(
+        self,
+        cart_items: list[CartItem],
+        total: float,
+        payment_method: str,
+        received_amount: float,
+        change_amount: float,
+    ) -> int:
+        created_at = _now_text()
+        profit = sum(item.line_profit for item in cart_items)
+        receipt_number = self._next_receipt_number()
+        device_id = self.get_device_id()
+        # Willekeurige uuid: blijft uniek, ook als een database ooit gekopieerd
+        # of opnieuw aangemaakt wordt (de oude 'device-sale-<id>' kon botsen).
+        sale_uuid = f"{device_id}-{uuid.uuid4().hex}"
+        pin_fee = self.calculate_pin_fee(total, payment_method)
+
+        with self.conn:
+            cursor = self.conn.execute(
+                """
+                INSERT INTO sales (
+                    uuid, device_id, receipt_number, total, profit, created_at,
+                    payment_method, received_amount, change_amount, pin_fee,
+                    updated_at, sync_status, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '')
+                """,
+                (
+                    sale_uuid,
+                    device_id,
+                    receipt_number,
+                    total,
+                    profit,
+                    created_at,
+                    payment_method,
+                    received_amount,
+                    change_amount,
+                    pin_fee,
+                    created_at,
+                ),
+            )
+            sale_id = int(cursor.lastrowid)
+
+            for item in cart_items:
+                product_row = self.conn.execute(
+                    "SELECT uuid, stock, track_stock FROM products WHERE id = ?",
+                    (item.product_id,),
+                ).fetchone()
+                product_uuid = str(product_row["uuid"] or "") if product_row else ""
+
+                self.conn.execute(
+                    """
+                    INSERT INTO sale_items (
+                        sale_id, product_id, product_uuid, product_name, unit_price,
+                        unit_cost, unit_tax_enabled, unit_vat_rate, quantity,
+                        line_total, line_profit, uuid, sale_uuid, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sale_id,
+                        item.product_id,
+                        product_uuid,
+                        item.name,
+                        item.price,
+                        item.cost,
+                        int(item.tax_enabled),
+                        float(item.vat_rate),
+                        item.quantity,
+                        item.line_total,
+                        item.line_profit,
+                        f"{device_id}-{uuid.uuid4().hex}",
+                        sale_uuid,
+                        created_at,
+                    ),
+                )
+
+                if product_row and int(product_row["track_stock"]) == 1:
+                    self.conn.execute(
+                        "UPDATE products SET stock = MAX(stock - ?, 0) WHERE id = ?",
+                        (item.quantity, item.product_id),
+                    )
+
+        return sale_id
+
+    def _find_product_for_sync_item(self, item: dict[str, Any]) -> sqlite3.Row | None:
+        """Zoek het artikel van een verkoopregel van een ander apparaat.
+
+        Eerst op product-uuid (betrouwbaar), daarna op id + naam, en als laatste
+        alleen op id. Artikel-id's op de tablet hoeven niet gelijk te zijn aan
+        die op Windows.
+        """
+        product_uuid = str(item.get("product_uuid", "") or "").strip()
+        if product_uuid:
+            row = self.conn.execute(
+                "SELECT id, track_stock FROM products WHERE uuid = ?",
+                (product_uuid,),
+            ).fetchone()
+            if row is not None:
+                return row
+
+        product_id = int(item.get("product_id", 0) or 0)
+        product_name = str(item.get("product_name", "") or "").strip()
+        if product_id and product_name:
+            row = self.conn.execute(
+                "SELECT id, track_stock FROM products WHERE id = ? AND name = ?",
+                (product_id, product_name),
+            ).fetchone()
+            if row is not None:
+                return row
+
+        if product_name:
+            row = self.conn.execute(
+                "SELECT id, track_stock FROM products WHERE name = ? AND COALESCE(deleted, 0) = 0",
+                (product_name,),
+            ).fetchone()
+            if row is not None:
+                return row
+
+        if product_id:
+            return self.conn.execute(
+                "SELECT id, track_stock FROM products WHERE id = ?",
+                (product_id,),
+            ).fetchone()
+        return None
+
+    @staticmethod
+    def _conflict_uuid(sale_uuid: str, created_at: str, total: float) -> str:
+        import hashlib
+
+        digest = hashlib.sha1(f"{sale_uuid}|{created_at}|{total:.2f}".encode("utf-8")).hexdigest()
+        return f"{sale_uuid}~{digest[:10]}"
+
+    def import_synced_sale(
+        self,
+        sale_data: dict[str, Any],
+        *,
+        deduct_stock: bool = True,
+    ) -> str:
+        """Importeer één verkoop van een ander apparaat, in één transactie.
+
+        Geeft terug:
+          - "imported": nieuw opgeslagen (en voorraad afgeboekt)
+          - "duplicate": stond er al precies zo in
+          - "conflict_imported": de uuid bestond al voor een ándere verkoop
+            (ander bedrag of tijdstip). De verkoop is onder een afgeleide uuid
+            alsnog opgeslagen in plaats van stil overgeslagen.
+        """
+        sale_uuid = str(sale_data.get("uuid", "") or "").strip()
+        if not sale_uuid:
+            raise ValueError("Verkoop mist uuid.")
+
+        created_at = str(sale_data.get("created_at", "") or "").strip() or _now_text()
+        total = float(sale_data.get("total", 0) or 0)
+        status = "imported"
+
+        existing = self.conn.execute(
+            "SELECT total, created_at FROM sales WHERE uuid = ?",
+            (sale_uuid,),
+        ).fetchone()
+        if existing is not None:
+            same_sale = (
+                abs(float(existing["total"]) - total) < 0.005
+                and str(existing["created_at"]) == created_at
+            )
+            if same_sale:
+                return "duplicate"
+
+            sale_uuid = self._conflict_uuid(sale_uuid, created_at, total)
+            if self.has_sale_with_uuid(sale_uuid):
+                return "duplicate"
+            status = "conflict_imported"
+
+        payment_method = str(sale_data.get("payment_method", "Pin") or "Pin").strip() or "Pin"
+        updated_at = str(sale_data.get("updated_at", "") or "").strip() or created_at
+        device_id = str(sale_data.get("device_id", "") or "").strip()
+        items = sale_data.get("items", [])
+        if not isinstance(items, list):
+            raise ValueError("Verkoopbestand bevat een ongeldige itemlijst.")
+
+        with self.conn:
+            cursor = self.conn.execute(
+                """
+                INSERT INTO sales (
+                    uuid, device_id, receipt_number, total, profit, created_at,
+                    payment_method, received_amount, change_amount, pin_fee,
+                    updated_at, sync_status, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?)
+                """,
+                (
+                    sale_uuid,
+                    device_id,
+                    str(sale_data.get("receipt_number", "") or "").strip(),
+                    total,
+                    float(sale_data.get("profit", 0) or 0),
+                    created_at,
+                    payment_method,
+                    float(sale_data.get("received_amount", 0) or 0),
+                    float(sale_data.get("change_amount", 0) or 0),
+                    self.calculate_pin_fee(total, payment_method),
+                    updated_at,
+                    _now_text(),
+                ),
+            )
+            sale_id = int(cursor.lastrowid)
+
+            for index, item in enumerate(items, start=1):
+                if not isinstance(item, dict):
+                    continue
+
+                quantity = int(item.get("quantity", 0) or 0)
+                if quantity <= 0:
+                    continue
+
+                product_row = self._find_product_for_sync_item(item)
+                local_product_id = (
+                    int(product_row["id"]) if product_row else int(item.get("product_id", 0) or 0)
+                )
+                item_uuid = str(item.get("uuid", "") or "").strip()
+                if not item_uuid or status == "conflict_imported":
+                    item_uuid = f"{sale_uuid}-item-{index}"
+
+                self.conn.execute(
+                    """
+                    INSERT INTO sale_items (
+                        sale_id, product_id, product_uuid, product_name, unit_price,
+                        unit_cost, unit_tax_enabled, unit_vat_rate, quantity,
+                        line_total, line_profit, uuid, sale_uuid, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sale_id,
+                        local_product_id,
+                        str(item.get("product_uuid", "") or "").strip(),
+                        str(item.get("product_name", "") or "").strip(),
+                        float(item.get("unit_price", 0) or 0),
+                        float(item.get("unit_cost", 0) or 0),
+                        int(bool(item.get("unit_tax_enabled", False))),
+                        float(item.get("unit_vat_rate", 0) or 0),
+                        quantity,
+                        float(item.get("line_total", 0) or 0),
+                        float(item.get("line_profit", 0) or 0),
+                        item_uuid,
+                        sale_uuid,
+                        str(item.get("updated_at", "") or "").strip() or updated_at,
+                    ),
+                )
+
+                if deduct_stock and product_row is not None and int(product_row["track_stock"]) == 1:
+                    self.conn.execute(
+                        "UPDATE products SET stock = MAX(stock - ?, 0) WHERE id = ?",
+                        (quantity, local_product_id),
+                    )
+                    self._insert_stock_movement(
+                        product_id=local_product_id,
+                        movement_type="verkoop",
+                        quantity=-quantity,
+                        note=f"Bon {sale_data.get('receipt_number', '')}".strip(),
+                        created_at=created_at,
+                        source=device_id or "sync",
+                    )
+
+        return status
+
+    def get_all_sale_uuids(self) -> list[str]:
+        rows = self.conn.execute(
+            "SELECT uuid FROM sales WHERE COALESCE(uuid, '') != ''"
+        ).fetchall()
+        uuids: list[str] = []
+        for row in rows:
+            value = str(row["uuid"])
+            uuids.append(value)
+            # Een conflict-uuid ('origineel~hash') bevestigt ook de originele verkoop
+            # van de tablet.
+            if "~" in value:
+                uuids.append(value.split("~", 1)[0])
+        return uuids
+
+    def subtract_pending_sales_from_stock(self) -> None:
+        """Tablet: verkopen die Windows nog niet kent, opnieuw van de voorraad halen.
+
+        Na een catalogusimport staat de voorraad gelijk aan die van Windows. Verkopen
+        die na de laatste export op de tablet zijn gedaan, zitten daar nog niet in.
+        """
+        rows = self.conn.execute(
+            """
+            SELECT si.product_id, SUM(si.quantity) AS qty
+            FROM sale_items si
+            JOIN sales s ON s.id = si.sale_id
+            WHERE COALESCE(s.sync_status, 'pending') != 'synced'
+            GROUP BY si.product_id
+            """
+        ).fetchall()
+        with self.conn:
+            for row in rows:
+                self.conn.execute(
+                    """
+                    UPDATE products
+                    SET stock = MAX(stock - ?, 0)
+                    WHERE id = ? AND track_stock = 1
+                    """,
+                    (int(row["qty"]), int(row["product_id"])),
+                )
+
+    # ------------------------------------------------------------------
+    # Voorraad, inkoop en statiegeld
+    # ------------------------------------------------------------------
+
+    def _insert_stock_movement(
+        self,
+        *,
+        product_id: int,
+        movement_type: str,
+        quantity: int,
+        unit_cost: float = 0.0,
+        deposit_per_unit: float = 0.0,
+        note: str = "",
+        created_at: str = "",
+        source: str = "",
+    ) -> None:
+        now_text = _now_text()
+        self.conn.execute(
+            """
+            INSERT INTO stock_movements (
+                product_id, movement_type, quantity, unit_cost, deposit_per_unit,
+                note, created_at, uuid, updated_at, sync_status, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?)
+            """,
+            (
+                product_id,
+                movement_type,
+                int(quantity),
+                float(unit_cost),
+                float(deposit_per_unit),
+                note.strip(),
+                created_at or now_text,
+                f"movement-{uuid.uuid4().hex}",
+                now_text,
+                source or self.get_device_id(),
+            ),
+        )
+
+    def register_purchase(
+        self,
+        product_id: int,
+        quantity: int,
+        unit_cost: float,
+        note: str,
+        created_at: str,
+        deposit_per_unit: float = 0.0,
+    ) -> None:
+        if quantity <= 0:
+            raise ValueError("Aantal moet groter zijn dan 0.")
+        if unit_cost < 0:
+            raise ValueError("Kostprijs mag niet negatief zijn.")
+        if deposit_per_unit < 0:
+            raise ValueError("Statiegeld mag niet negatief zijn.")
+
+        product = self.get_product_by_id(product_id)
+        if product is None:
+            raise ValueError("Artikel niet gevonden.")
+
+        with self.conn:
+            self.conn.execute(
+                """
+                UPDATE products
+                SET stock = stock + ?, cost = ?, deposit = ?, updated_at = ?, sync_status = 'pending'
+                WHERE id = ?
+                """,
+                (int(quantity), float(unit_cost), float(deposit_per_unit), _now_text(), product_id),
+            )
+            self._insert_stock_movement(
+                product_id=product_id,
+                movement_type="inkoop",
+                quantity=int(quantity),
+                unit_cost=float(unit_cost),
+                deposit_per_unit=float(deposit_per_unit),
+                note=note,
+                created_at=created_at,
+            )
+
+    def adjust_stock(self, product_id: int, delta: int, note: str = "") -> None:
+        product = self.get_product_by_id(product_id)
+        if product is None:
+            raise ValueError("Artikel niet gevonden.")
+
+        new_stock = max(product.stock + delta, 0)
+        with self.conn:
+            self.conn.execute(
+                "UPDATE products SET stock = ?, updated_at = ?, sync_status = 'pending' WHERE id = ?",
+                (new_stock, _now_text(), product_id),
+            )
+            self._insert_stock_movement(
+                product_id=product_id,
+                movement_type="correctie",
+                quantity=new_stock - product.stock,
+                note=note or f"Handmatig: {product.stock} -> {new_stock}",
+            )
+
+    def register_deposit_return(self, amount: float, created_at: str, note: str = "") -> None:
+        if amount <= 0:
+            raise ValueError("Bedrag statiegeld retour moet groter zijn dan 0.")
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO deposit_returns (amount, created_at, note) VALUES (?, ?, ?)",
+                (float(amount), created_at or _now_text(), note.strip()),
+            )
+
+    def get_deposit_returns(self, limit: int = 25) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """
+            SELECT id, amount, created_at, note
+            FROM deposit_returns
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+    # ------------------------------------------------------------------
+    # Rapporten
+    # ------------------------------------------------------------------
+
+    def get_purchase_report_range(self, date_from: str, date_to: str) -> list[sqlite3.Row]:
+        start_at, end_at = self._date_range_bounds(date_from, date_to)
+        return self.conn.execute(
+            """
+            SELECT
+                p.name AS product_name,
+                COALESCE(SUM(sm.quantity), 0) AS quantity_bought,
+                COALESCE(SUM(sm.quantity * sm.unit_cost), 0) AS purchase_total,
+                COALESCE(SUM(sm.quantity * sm.deposit_per_unit), 0) AS deposit_total
+            FROM stock_movements sm
+            JOIN products p ON p.id = sm.product_id
+            WHERE sm.movement_type = 'inkoop'
+              AND sm.created_at >= ?
+              AND sm.created_at <= ?
+            GROUP BY p.id, p.name
+            ORDER BY purchase_total DESC, product_name COLLATE NOCASE
+            """,
+            (start_at, end_at),
+        ).fetchall()
+
+    def get_period_costs(self, date_from: str, date_to: str) -> dict[str, float]:
+        """Pinkosten en statiegeld binnen een periode."""
+        start_at, end_at = self._date_range_bounds(date_from, date_to)
+        pin_row = self.conn.execute(
+            """
+            SELECT COALESCE(SUM(pin_fee), 0) AS pin_fee
+            FROM sales
+            WHERE created_at >= ? AND created_at <= ?
+            """,
+            (start_at, end_at),
+        ).fetchone()
+        deposit_paid_row = self.conn.execute(
+            """
+            SELECT COALESCE(SUM(quantity * deposit_per_unit), 0) AS paid
+            FROM stock_movements
+            WHERE movement_type = 'inkoop' AND created_at >= ? AND created_at <= ?
+            """,
+            (start_at, end_at),
+        ).fetchone()
+        deposit_returned_row = self.conn.execute(
+            """
+            SELECT COALESCE(SUM(amount), 0) AS returned
+            FROM deposit_returns
+            WHERE created_at >= ? AND created_at <= ?
+            """,
+            (start_at, end_at),
+        ).fetchone()
+        return {
+            "pin_fee": float(pin_row["pin_fee"]),
+            "deposit_paid": float(deposit_paid_row["paid"]),
+            "deposit_returned": float(deposit_returned_row["returned"]),
+        }
+
+    def get_monthly_overview(self, date_from: str, date_to: str) -> list[dict[str, Any]]:
+        """Eén regel per maand: bonnen, omzet, pin/contant, inkoop, winst, pinkosten."""
+        start_at, end_at = self._date_range_bounds(date_from, date_to)
+        sales_rows = self.conn.execute(
+            """
+            SELECT
+                substr(created_at, 1, 7) AS month_key,
+                COUNT(*) AS receipts,
+                COALESCE(SUM(total), 0) AS revenue,
+                COALESCE(SUM(CASE WHEN payment_method = 'Pin' THEN total ELSE 0 END), 0) AS pin_revenue,
+                COALESCE(SUM(CASE WHEN payment_method = 'Contant' THEN total ELSE 0 END), 0) AS cash_revenue,
+                COALESCE(SUM(CASE WHEN payment_method NOT IN ('Pin', 'Contant') THEN total ELSE 0 END), 0) AS other_revenue,
+                COALESCE(SUM(CASE WHEN payment_method = 'Pin' THEN 1 ELSE 0 END), 0) AS pin_count,
+                COALESCE(SUM(CASE WHEN payment_method = 'Contant' THEN 1 ELSE 0 END), 0) AS cash_count,
+                COALESCE(SUM(pin_fee), 0) AS pin_fee
+            FROM sales
+            WHERE created_at >= ? AND created_at <= ?
+            GROUP BY month_key
+            ORDER BY month_key
+            """,
+            (start_at, end_at),
+        ).fetchall()
+        item_rows = self.conn.execute(
+            """
+            SELECT
+                substr(s.created_at, 1, 7) AS month_key,
+                COALESCE(SUM(si.unit_cost * si.quantity), 0) AS cost_total,
+                COALESCE(SUM(si.line_profit), 0) AS profit
+            FROM sale_items si
+            JOIN sales s ON s.id = si.sale_id
+            WHERE s.created_at >= ? AND s.created_at <= ?
+            GROUP BY month_key
+            """,
+            (start_at, end_at),
+        ).fetchall()
+        items_by_month = {str(row["month_key"]): row for row in item_rows}
+
+        result: list[dict[str, Any]] = []
+        for row in sales_rows:
+            month_key = str(row["month_key"])
+            item_row = items_by_month.get(month_key)
+            cost_total = float(item_row["cost_total"]) if item_row else 0.0
+            profit = float(item_row["profit"]) if item_row else 0.0
+            result.append(
+                {
+                    "month": month_key,
+                    "receipts": int(row["receipts"]),
+                    "revenue": float(row["revenue"]),
+                    "pin_revenue": float(row["pin_revenue"]),
+                    "cash_revenue": float(row["cash_revenue"]),
+                    "other_revenue": float(row["other_revenue"]),
+                    "pin_count": int(row["pin_count"]),
+                    "cash_count": int(row["cash_count"]),
+                    "cost_total": cost_total,
+                    "profit": profit,
+                    "pin_fee": float(row["pin_fee"]),
+                }
+            )
+        return result
+
+    def get_sales_grouped(
+        self,
+        date_from: str,
+        date_to: str,
+        *,
+        group_by: str,
+        interval: str | None = None,
+    ) -> list[sqlite3.Row]:
+        """Verkopen per artikel, categorie of totaal; optioneel per maand of jaar.
+
+        group_by: "Artikel" | "Categorie" | "Totaal"
+        interval: None | "Maand" | "Jaar"
+        """
+        start_at, end_at = self._date_range_bounds(date_from, date_to)
+
+        if group_by == "Artikel":
+            label_sql = "COALESCE(p.name, si.product_name)"
+        elif group_by == "Categorie":
+            label_sql = "COALESCE(NULLIF(TRIM(p.category), ''), 'Zonder categorie')"
+        elif group_by == "Totaal":
+            label_sql = "'Totaal'"
+        else:
+            raise ValueError("Onbekende indeling.")
+
+        if interval is None:
+            period_sql = "''"
+        elif interval == "Maand":
+            period_sql = "substr(s.created_at, 1, 7)"
+        elif interval == "Jaar":
+            period_sql = "substr(s.created_at, 1, 4)"
+        else:
+            raise ValueError("Onbekende periode-indeling.")
+
+        return self.conn.execute(
+            f"""
+            SELECT
+                {label_sql} AS label,
+                {period_sql} AS period_key,
+                COALESCE(SUM(si.quantity), 0) AS quantity,
+                COALESCE(SUM(si.line_total), 0) AS revenue,
+                COALESCE(SUM(si.line_profit), 0) AS profit
+            FROM sale_items si
+            JOIN sales s ON s.id = si.sale_id
+            LEFT JOIN products p ON p.id = si.product_id
+            WHERE s.created_at >= ? AND s.created_at <= ?
+            GROUP BY label, period_key
+            ORDER BY label COLLATE NOCASE, period_key
+            """,
+            (start_at, end_at),
+        ).fetchall()
+
     def close(self) -> None:
         self.conn.close()
 
@@ -2031,4 +2282,5 @@ class Database:
             tax_enabled=bool(row["tax_enabled"]),
             image_path=str(row["image_path"] or ""),
             available_for_sale=bool(row["available_for_sale"]),
+            deposit=float(row["deposit"] or 0),
         )

@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import os
+import shutil
 import sys
 from pathlib import Path
 
 APP_MODE_TABLET = "tablet"
 APP_MODE_WINDOWS = "windows"
 
-APP_VERSION = "v0.4.5"
+APP_VERSION = "v0.5.0"
 
 BASE_DIR = Path(__file__).resolve().parent
+# DATA_DIR bevat de meegebouwde bestanden (logo, afbeeldingen, standaard-CSV).
+# Op Android wordt deze map bij elke app-update gewist en opnieuw uitgepakt,
+# dus de database staat daar NIET meer (zie get_db_file).
 DATA_DIR = BASE_DIR / "data"
-DB_FILE = DATA_DIR / "kassa.db"
+LEGACY_DB_FILE = DATA_DIR / "kassa.db"
 DEFAULT_CSV_FILE = DATA_DIR / "articles.csv"
 REPORT_DIR = DATA_DIR / "reports"
 LOGO_FILE = DATA_DIR / "logo.png"
@@ -23,10 +28,17 @@ SYNC_ARCHIVE_DIR = KASSASYNC_DIR / "archive"
 SYNC_BACKUP_DIR = KASSASYNC_DIR / "backups"
 
 VAT_RATE = 0.21
+DEFAULT_PIN_FEE_PCT = 1.85
 ADMIN_PIN = "543200"
+
+IS_ANDROID = "ANDROID_ARGUMENT" in os.environ
 
 
 def get_app_mode() -> str:
+    # Voor testen op de pc: KASSA_MODE=tablet toont de tabletweergave.
+    forced_mode = os.environ.get("KASSA_MODE", "").strip().lower()
+    if forced_mode in (APP_MODE_TABLET, APP_MODE_WINDOWS):
+        return forced_mode
     if sys.platform.startswith("win"):
         return APP_MODE_WINDOWS
     return APP_MODE_TABLET
@@ -35,37 +47,96 @@ def get_app_mode() -> str:
 APP_MODE = get_app_mode()
 
 
-def get_kassasync_dir() -> Path:
-    if sys.platform.startswith("win"):
-        try:
-            from appcore.database import Database
-
-            db_path = DB_FILE
-            if db_path.exists():
-                db = Database(db_path)
-                try:
-                    last_dir = db.get_setting("last_windows_export_dir", "").strip()
-                    if last_dir:
-                        candidate = Path(last_dir)
-                        if candidate.exists() and candidate.is_dir():
-                            return candidate
-                finally:
-                    db.close()
-        except Exception:
-            pass
-
-        return KASSASYNC_DIR
-
+def _android_files_dir() -> Path | None:
+    """Persistente app-map op Android (blijft bewaard bij updates)."""
     try:
         from kivy.app import App
 
         app = App.get_running_app()
         if app is not None and app.user_data_dir:
-            return Path(app.user_data_dir) / "KassaSync"
+            return Path(app.user_data_dir)
     except Exception:
         pass
 
+    private_dir = os.environ.get("ANDROID_PRIVATE", "").strip()
+    if private_dir:
+        return Path(private_dir)
+    return None
+
+
+def get_db_file() -> Path:
+    override = os.environ.get("KASSA_DB", "").strip()
+    if override:
+        return Path(override)
+
+    if IS_ANDROID:
+        files_dir = _android_files_dir()
+        if files_dir is not None:
+            return files_dir / "kassa.db"
+
+    return LEGACY_DB_FILE
+
+
+def migrate_legacy_db_location() -> None:
+    """Kopieer een database van de oude plek (in de app-map) naar de nieuwe plek."""
+    db_file = get_db_file()
+    if db_file == LEGACY_DB_FILE or db_file.exists() or not LEGACY_DB_FILE.exists():
+        return
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(LEGACY_DB_FILE, db_file)
+
+
+# Wordt gezet door de app na het openen van de database, zodat helpers
+# hieronder geen eigen databaseverbinding hoeven te openen.
+_settings_db = None
+_images_dir_cache: Path | None = None
+
+
+def set_settings_db(db) -> None:
+    global _settings_db
+    _settings_db = db
+    clear_path_cache()
+
+
+def clear_path_cache() -> None:
+    global _images_dir_cache
+    _images_dir_cache = None
+
+
+def _get_setting(key: str) -> str:
+    if _settings_db is None:
+        return ""
+    try:
+        return str(_settings_db.get_setting(key, "") or "").strip()
+    except Exception:
+        return ""
+
+
+def _test_dir() -> Path | None:
+    """Bij een testdatabase (KASSA_DB) blijft alles naast die database."""
+    override = os.environ.get("KASSA_DB", "").strip()
+    return Path(override).parent if override else None
+
+
+def get_kassasync_dir() -> Path:
+    test_dir = _test_dir()
+    if test_dir is not None:
+        return test_dir / "KassaSync"
+
+    if sys.platform.startswith("win"):
+        last_dir = _get_setting("last_windows_export_dir")
+        if last_dir:
+            candidate = Path(last_dir)
+            if candidate.exists() and candidate.is_dir():
+                return candidate
+        return KASSASYNC_DIR
+
+    files_dir = _android_files_dir()
+    if files_dir is not None:
+        return files_dir / "KassaSync"
+
     return BASE_DIR / "KassaSync"
+
 
 def get_sync_export_dir() -> Path:
     return get_kassasync_dir() / "from_tablet"
@@ -83,26 +154,42 @@ def get_sync_backup_dir() -> Path:
     return get_kassasync_dir() / "backups"
 
 
-def get_images_dir() -> Path:
-    try:
-        from appcore.database import Database
+def get_backup_dir() -> Path:
+    """Map voor automatische databasebackups.
 
-        if DB_FILE.exists():
-            db = Database(DB_FILE)
-            try:
-                saved_dir = db.get_setting("last_images_dir", "").strip()
-                if saved_dir:
-                    candidate = Path(saved_dir)
-                    if candidate.exists() and candidate.is_dir():
-                        return candidate
-            finally:
-                db.close()
-    except Exception:
-        pass
+    Windows: de map KassaSync/backups op de Drive (naast to_tablet), zodat er
+    altijd een kopie buiten deze pc staat. Tablet: een map naast de database.
+    """
+    if _test_dir() is None and sys.platform.startswith("win"):
+        export_dir = _get_setting("last_windows_export_dir")
+        if export_dir:
+            kassasync_dir = Path(export_dir).parent
+            if kassasync_dir.exists() and kassasync_dir.is_dir():
+                return kassasync_dir / "backups"
+
+    return get_db_file().parent / "backups"
+
+
+def get_images_dir() -> Path:
+    global _images_dir_cache
+    if _images_dir_cache is not None:
+        return _images_dir_cache
+
+    saved_dir = _get_setting("last_images_dir")
+    if saved_dir:
+        candidate = Path(saved_dir)
+        if candidate.exists() and candidate.is_dir():
+            _images_dir_cache = candidate
+            return candidate
 
     image_dir = get_kassasync_dir() / "images"
-    image_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        image_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    _images_dir_cache = image_dir
     return image_dir
+
 
 def resolve_product_image_path(image_path: str) -> str:
     raw_path = image_path.strip()

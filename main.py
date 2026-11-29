@@ -1,24 +1,22 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from app_config import (
     APP_MODE,
     APP_MODE_TABLET,
     APP_MODE_WINDOWS,
-    DATA_DIR,
-    DB_FILE,
+    APP_VERSION,
     DEFAULT_CSV_FILE,
     EXPORT_DIR,
-    KASSASYNC_DIR,
+    IS_ANDROID,
     REPORT_DIR,
-    SYNC_ARCHIVE_DIR,
-    SYNC_BACKUP_DIR,
-    SYNC_EXPORT_DIR,
-    SYNC_IMPORT_DIR,
-    APP_VERSION,
+    get_backup_dir,
+    get_db_file,
+    migrate_legacy_db_location,
+    set_settings_db,
 )
-import sys
 from appcore.database import Database
 from appcore.popups.admin_pin_popup import AdminPinPopup
 from appcore.popups.daily_summary_popup import DailySummaryPopup
@@ -805,11 +803,10 @@ KV = """
                     multiline: False
 
                 TextInput:
-                    id: product_stock_input
-                    hint_text: "Voorraad wordt beheerd via Voorraad / Inkoop"
+                    id: product_deposit_input
+                    hint_text: "Statiegeld per stuk"
                     multiline: False
-                    readonly: True
-                    disabled: True
+                    input_filter: "float"
 
             BoxLayout:
                 size_hint_y: None
@@ -883,6 +880,7 @@ KV = """
             spacing: dp(6)
 
             ScrollView:
+                size_hint_y: 0.55
                 do_scroll_x: False
                 do_scroll_y: True
                 bar_width: dp(8)
@@ -895,125 +893,44 @@ KV = """
                     size_hint_y: None
                     height: self.minimum_height
 
-        BoxLayout:
-            orientation: "vertical"
-            size_hint_x: None
-            width: dp(460)
-            spacing: dp(8)
-
-            Label:
-                text: root.owner.detail_title if root.owner else ""
-                size_hint_y: None
-                height: dp(24)
-                bold: True
-                halign: "left"
-                valign: "middle"
-                text_size: self.size
-
-            Label:
-                text: root.owner.detail_text if root.owner else ""
-                halign: "left"
-                valign: "top"
-                text_size: self.size
-
-            Label:
-                text: "Voorraad aanpassen"
-                size_hint_y: None
-                height: dp(24)
-                bold: True
-
-            TextInput:
-                id: stock_delta
-                hint_text: "Bijv. 5 of -3"
-                multiline: False
-                input_filter: "int"
+            BoxLayout:
                 size_hint_y: None
                 height: dp(42)
+                spacing: dp(6)
 
-            Button:
-                text: "Pas voorraad aan"
-                size_hint_y: None
-                height: dp(46)
-                on_release: root.owner.adjust_stock_from_input() if root.owner else None
+                TextInput:
+                    id: purchase_filter_from
+                    hint_text: "Van datum: 2026-05-01"
+                    multiline: False
+                    on_text: root.owner.refresh_purchase_history_from_filters() if root.owner else None
 
-            Label:
-                text: "Inkoop boeken"
-                size_hint_y: None
-                height: dp(24)
-                bold: True
+                TextInput:
+                    id: purchase_filter_to
+                    hint_text: "Tot datum: 2026-05-31"
+                    multiline: False
+                    on_text: root.owner.refresh_purchase_history_from_filters() if root.owner else None
 
-            TextInput:
-                id: purchase_quantity
-                hint_text: "Aantal"
-                multiline: False
-                input_filter: "int"
-                size_hint_y: None
-                height: dp(42)
+                TextInput:
+                    id: purchase_filter_text
+                    hint_text: "Zoek in product of notitie"
+                    multiline: False
+                    on_text: root.owner.refresh_purchase_history_from_filters() if root.owner else None
 
-            TextInput:
-                id: purchase_cost
-                hint_text: "Kostprijs per stuk"
-                multiline: False
-                input_filter: "float"
-                size_hint_y: None
-                height: dp(42)
+                ToggleButton:
+                    id: purchase_only_selected
+                    text: "Alleen selectie"
+                    size_hint_x: None
+                    width: dp(130)
+                    on_state: root.owner.refresh_purchase_history_from_filters() if root.owner else None
 
-            TextInput:
-                id: purchase_date
-                hint_text: "Datum/tijd"
-                multiline: False
-                size_hint_y: None
-                height: dp(42)
-
-            TextInput:
-                id: purchase_note
-                hint_text: "Notitie"
-                multiline: False
-                size_hint_y: None
-                height: dp(42)
-
-            TextInput:
-                id: purchase_filter_from
-                hint_text: "Van datum: 2026-05-01"
-                multiline: False
-                size_hint_y: None
-                height: dp(42)
-
-            TextInput:
-                id: purchase_filter_to
-                hint_text: "Tot datum: 2026-05-31"
-                multiline: False
-                size_hint_y: None
-                height: dp(42)
-
-            TextInput:
-                id: purchase_filter_text
-                hint_text: "Zoek in product of notitie"
-                multiline: False
-                size_hint_y: None
-                height: dp(42)
-                on_text: root.owner.refresh_purchase_history_from_filters() if root.owner else None
-
-            ToggleButton:
-                id: purchase_only_selected
-                text: "Alleen selectie"
-                size_hint_y: None
-                height: dp(42)
-                on_state: root.owner.refresh_purchase_history_from_filters() if root.owner else None
-
-            Button:
-                text: "Boek inkoop"
-                size_hint_y: None
-                height: dp(46)
-                on_release: root.owner.register_purchase_from_input() if root.owner else None
-
-            Button:
-                text: "Filters wissen"
-                size_hint_y: None
-                height: dp(42)
-                on_release: root.owner.clear_purchase_history_filters() if root.owner else None
+                Button:
+                    text: "Filters wissen"
+                    size_hint_x: None
+                    width: dp(130)
+                    on_release: root.owner.clear_purchase_history_filters() if root.owner else None
 
             ScrollView:
+                size_hint_y: 0.45
                 do_scroll_x: False
                 do_scroll_y: True
                 bar_width: dp(8)
@@ -1026,6 +943,165 @@ KV = """
                     text_size: self.width, None
                     size_hint_y: None
                     height: self.texture_size[1] + dp(12)
+
+        ScrollView:
+            size_hint_x: None
+            width: dp(460)
+            do_scroll_x: False
+            do_scroll_y: True
+            bar_width: dp(8)
+
+            BoxLayout:
+                orientation: "vertical"
+                size_hint_y: None
+                height: self.minimum_height
+                spacing: dp(8)
+                padding: 0, 0, dp(10), 0
+
+                Label:
+                    text: root.owner.detail_title if root.owner else ""
+                    size_hint_y: None
+                    height: dp(24)
+                    bold: True
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.size
+
+                Label:
+                    text: root.owner.detail_text if root.owner else ""
+                    halign: "left"
+                    valign: "top"
+                    text_size: self.width, None
+                    size_hint_y: None
+                    height: self.texture_size[1]
+
+                Label:
+                    text: "Voorraad aanpassen (na telling)"
+                    size_hint_y: None
+                    height: dp(24)
+                    bold: True
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(42)
+                    spacing: dp(6)
+
+                    TextInput:
+                        id: stock_delta
+                        hint_text: "Bijv. 5 of -3"
+                        multiline: False
+                        input_filter: "int"
+
+                    Button:
+                        text: "Pas voorraad aan"
+                        on_release: root.owner.adjust_stock_from_input() if root.owner else None
+
+                Label:
+                    text: "Inkoop boeken"
+                    size_hint_y: None
+                    height: dp(24)
+                    bold: True
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(18)
+                    spacing: dp(6)
+
+                    Label:
+                        text: "Aantal"
+                        font_size: "12sp"
+                        halign: "left"
+                        text_size: self.size
+
+                    Label:
+                        text: "Kostprijs p/st"
+                        font_size: "12sp"
+                        halign: "left"
+                        text_size: self.size
+
+                    Label:
+                        text: "Statiegeld p/st"
+                        font_size: "12sp"
+                        halign: "left"
+                        text_size: self.size
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(42)
+                    spacing: dp(6)
+
+                    TextInput:
+                        id: purchase_quantity
+                        hint_text: "Aantal"
+                        multiline: False
+                        input_filter: "int"
+
+                    TextInput:
+                        id: purchase_cost
+                        hint_text: "Kostprijs per stuk"
+                        multiline: False
+                        input_filter: "float"
+
+                    TextInput:
+                        id: purchase_deposit
+                        hint_text: "Statiegeld p/st"
+                        multiline: False
+                        input_filter: "float"
+
+                TextInput:
+                    id: purchase_date
+                    hint_text: "Datum/tijd"
+                    multiline: False
+                    size_hint_y: None
+                    height: dp(42)
+
+                TextInput:
+                    id: purchase_note
+                    hint_text: "Notitie"
+                    multiline: False
+                    size_hint_y: None
+                    height: dp(42)
+
+                Button:
+                    text: "Boek inkoop"
+                    size_hint_y: None
+                    height: dp(46)
+                    bold: True
+                    on_release: root.owner.register_purchase_from_input() if root.owner else None
+
+                Label:
+                    text: "Statiegeld terugontvangen (lege flessen/blikjes ingeleverd)"
+                    size_hint_y: None
+                    height: dp(24)
+                    bold: True
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.size
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(42)
+                    spacing: dp(6)
+
+                    TextInput:
+                        id: deposit_return_amount
+                        hint_text: "Bedrag terug, bijv. 12,40"
+                        multiline: False
+                        input_filter: "float"
+
+                    Button:
+                        text: "Boek retour"
+                        on_release: root.owner.register_deposit_return_from_input() if root.owner else None
+
+                Label:
+                    text: "Totaalbedrag van alle artikelen samen, los van het geselecteerde artikel. Datum en notitie hierboven gelden ook voor de retourboeking."
+                    size_hint_y: None
+                    height: dp(34)
+                    font_size: "12sp"
+                    color: 0.7, 0.7, 0.7, 1
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.size
 
 
 <AdminSyncSubScreen>:
@@ -1117,6 +1193,8 @@ KV = """
             height: dp(46) if app.is_windows_mode() else 0
             on_release: root.owner.open_kassasync_folder() if root.owner else None
 
+        Widget:
+
 <ReportScreen>:
     name: "reports"
 
@@ -1159,7 +1237,7 @@ KV = """
 
             Spinner:
                 text: root.report_type
-                values: ["Verkoop per artikel", "Inkoop", "Winst/marge", "Voorraad"]
+                values: root.report_types
                 on_text: root.report_type = self.text
             
             TextInput:
@@ -1182,6 +1260,79 @@ KV = """
 
         BoxLayout:
             size_hint_y: None
+            height: dp(44) if root.report_type in ("Vergelijking perioden", "Overzicht per maand/jaar") else 0
+            opacity: 1 if root.report_type in ("Vergelijking perioden", "Overzicht per maand/jaar") else 0
+            disabled: root.report_type not in ("Vergelijking perioden", "Overzicht per maand/jaar")
+            spacing: dp(8)
+
+            Label:
+                text: "Indeling"
+                size_hint_x: None
+                width: dp(70)
+
+            Spinner:
+                text: root.group_by
+                values: ["Artikel", "Categorie", "Totaal"]
+                size_hint_x: None
+                width: dp(130)
+                on_text: root.group_by = self.text
+
+            Label:
+                text: "Waarde"
+                size_hint_x: None
+                width: dp(60) if root.report_type == "Overzicht per maand/jaar" else 0
+                opacity: 1 if root.report_type == "Overzicht per maand/jaar" else 0
+
+            Spinner:
+                text: root.metric
+                values: ["Omzet", "Aantal", "Winst"]
+                size_hint_x: None
+                width: dp(110) if root.report_type == "Overzicht per maand/jaar" else 0
+                opacity: 1 if root.report_type == "Overzicht per maand/jaar" else 0
+                disabled: root.report_type != "Overzicht per maand/jaar"
+                on_text: root.metric = self.text
+
+            Label:
+                text: "Per"
+                size_hint_x: None
+                width: dp(36) if root.report_type == "Overzicht per maand/jaar" else 0
+                opacity: 1 if root.report_type == "Overzicht per maand/jaar" else 0
+
+            Spinner:
+                text: root.interval
+                values: ["Maand", "Jaar"]
+                size_hint_x: None
+                width: dp(100) if root.report_type == "Overzicht per maand/jaar" else 0
+                opacity: 1 if root.report_type == "Overzicht per maand/jaar" else 0
+                disabled: root.report_type != "Overzicht per maand/jaar"
+                on_text: root.interval = self.text
+
+            Label:
+                text: "Periode B"
+                size_hint_x: None
+                width: dp(80) if root.report_type == "Vergelijking perioden" else 0
+                opacity: 1 if root.report_type == "Vergelijking perioden" else 0
+
+            TextInput:
+                text: root.compare_date_from
+                hint_text: "B van: 2025-07-01"
+                multiline: False
+                opacity: 1 if root.report_type == "Vergelijking perioden" else 0
+                disabled: root.report_type != "Vergelijking perioden"
+                on_text: root.compare_date_from = self.text
+
+            TextInput:
+                text: root.compare_date_to
+                hint_text: "B tot: 2025-07-31"
+                multiline: False
+                opacity: 1 if root.report_type == "Vergelijking perioden" else 0
+                disabled: root.report_type != "Vergelijking perioden"
+                on_text: root.compare_date_to = self.text
+
+            Widget:
+
+        BoxLayout:
+            size_hint_y: None
             height: dp(44)
             spacing: dp(8)
 
@@ -1196,6 +1347,25 @@ KV = """
                 size_hint_x: None
                 width: dp(140)
                 on_release: root.export_pdf()
+
+            Widget:
+
+            Label:
+                text: "Pinkosten %"
+                size_hint_x: None
+                width: dp(100)
+                halign: "right"
+                valign: "middle"
+                text_size: self.size
+
+            TextInput:
+                text: root.pin_fee_text
+                multiline: False
+                input_filter: "float"
+                size_hint_x: None
+                width: dp(80)
+                on_text: root.pin_fee_text = self.text
+                on_text_validate: root.save_pin_fee_pct(self.text)
 
         Label:
             text: root.status_text
@@ -1248,17 +1418,16 @@ class POSKivyApp(App):
     def build(self) -> ScreenManager:
         self.title = "Speelakker Kassa"
 
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        REPORT_DIR.mkdir(parents=True, exist_ok=True)
-        EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+        if not IS_ANDROID:
+            REPORT_DIR.mkdir(parents=True, exist_ok=True)
+            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 
-        KASSASYNC_DIR.mkdir(parents=True, exist_ok=True)
-        SYNC_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-        SYNC_IMPORT_DIR.mkdir(parents=True, exist_ok=True)
-        SYNC_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-        SYNC_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-
-        self.db = Database(DB_FILE)
+        migrate_legacy_db_location()
+        self.db = Database(get_db_file())
+        set_settings_db(self.db)
+        if self.is_windows_mode():
+            self.db.ensure_windows_device_id()
+        self._make_daily_backup()
         self._import_default_csv_if_needed()
         self.service = POSService(self.db)
 
@@ -1336,13 +1505,31 @@ class POSKivyApp(App):
     def import_catalog_sync(
         self,
         file_path: Path | None = None,
+        move_to_archive: bool = True,
     ) -> tuple[Path, int]:
-        return import_catalog_updates_from_json(self.db, import_file=file_path)
+        return import_catalog_updates_from_json(
+            self.db, import_file=file_path, move_to_archive=move_to_archive
+        )
 
     def _import_default_csv_if_needed(self) -> None:
         if self.db.count_products() > 0 or not DEFAULT_CSV_FILE.exists():
             return
         self.db.import_products_from_csv(DEFAULT_CSV_FILE)
+
+    def _make_daily_backup(self, keep: int = 14) -> None:
+        """Eén reservekopie per dag; de oudste worden opgeruimd."""
+        try:
+            backup_dir = get_backup_dir()
+            target = backup_dir / f"kassa_{datetime.now().strftime('%Y%m%d')}.db"
+            if not target.exists():
+                self.db.backup_to(target)
+
+            backups = sorted(backup_dir.glob("kassa_????????.db"))
+            for old_backup in backups[:-keep]:
+                old_backup.unlink(missing_ok=True)
+        except Exception as exc:
+            # Een mislukte backup mag het opstarten van de kassa niet blokkeren.
+            print(f"[backup] Mislukt: {exc}")
 
     def on_stop(self) -> None:
         self.db.close()

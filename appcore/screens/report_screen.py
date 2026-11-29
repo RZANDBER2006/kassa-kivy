@@ -20,7 +20,7 @@ from appcore.database import Database
 
 try:
     from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.lib.units import mm
     from reportlab.lib.utils import ImageReader
@@ -30,10 +30,40 @@ try:
 except Exception:
     REPORTLAB_AVAILABLE = False
 
+REPORT_TYPES = [
+    "Verkoop per artikel",
+    "Inkoop",
+    "Winst/marge",
+    "Maandoverzicht",
+    "Vergelijking perioden",
+    "Overzicht per maand/jaar",
+    "Voorraad",
+]
+COMPARE_TYPES = {"Vergelijking perioden", "Overzicht per maand/jaar"}
+
+
+def _euro(value: float) -> str:
+    return f"€ {value:.2f}"
+
+
+def _pct_change(old: float, new: float) -> str:
+    if abs(old) < 0.005:
+        return "nieuw" if abs(new) >= 0.005 else "-"
+    return f"{(new - old) / abs(old) * 100:+.1f}%"
+
+
 class ReportScreen(Screen):
+    report_types = REPORT_TYPES
     report_type = StringProperty("Verkoop per artikel")
     report_date_from = StringProperty(datetime.now().strftime("%Y-%m-01"))
     report_date_to = StringProperty(datetime.now().strftime("%Y-%m-%d"))
+    # Periode B voor "Vergelijking perioden"
+    compare_date_from = StringProperty("")
+    compare_date_to = StringProperty("")
+    group_by = StringProperty("Artikel")
+    metric = StringProperty("Omzet")
+    interval = StringProperty("Maand")
+    pin_fee_text = StringProperty("")
     status_text = StringProperty("Kies een rapport en klik op Genereer.")
     report_title_text = StringProperty("")
     report_totals_text = StringProperty("")
@@ -41,72 +71,49 @@ class ReportScreen(Screen):
     def __init__(self, db: Database, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.db = db
+        self.pin_fee_text = f"{self.db.get_pin_fee_pct():g}"
         Clock.schedule_once(lambda _dt: self.generate_report(), 0)
+
+    def save_pin_fee_pct(self, text: str) -> None:
+        raw = (text or "").strip().replace(",", ".")
+        if not raw:
+            return
+        try:
+            self.db.set_pin_fee_pct(float(raw))
+        except ValueError as exc:
+            self.status_text = str(exc) if "Pinkosten" in str(exc) else "Ongeldig percentage pinkosten."
+            return
+        self.status_text = (
+            f"Pinkosten ingesteld op {float(raw):g}%. Dit geldt voor nieuwe verkopen; "
+            "bestaande verkopen houden hun berekende pinkosten."
+        )
+
+    @staticmethod
+    def _validate_date(value: str, label: str) -> str:
+        clean = value.strip()
+        try:
+            datetime.strptime(clean, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError(f"{label}: gebruik het formaat JJJJ-MM-DD, bijv. 2026-07-01.") from exc
+        return clean
+
+    def _validated_range(self, date_from: str, date_to: str, label: str = "") -> tuple[str, str]:
+        prefix = f"{label} " if label else ""
+        start = self._validate_date(date_from, f"{prefix}Van datum".strip())
+        end = self._validate_date(date_to, f"{prefix}Tot datum".strip())
+        if end < start:
+            raise ValueError(f"{prefix}Tot datum ligt voor Van datum.".strip())
+        return start, end
 
     def on_pre_enter(self, *args: Any) -> None:
         self.generate_report()
 
-    def _parse_year(self) -> int:
-        try:
-            year = int(self.report_year.strip())
-        except ValueError as exc:
-            raise ValueError("Voer een geldig jaar in.") from exc
-        if year < 2000 or year > 2100:
-            raise ValueError("Jaar moet tussen 2000 en 2100 liggen.")
-        return year
-
-    def _parse_month_optional(self) -> int:
-        try:
-            month = int(self.report_month.strip())
-        except ValueError as exc:
-            raise ValueError("Voer een geldige maand in.") from exc
-        if month < 1 or month > 12:
-            raise ValueError("Maand moet tussen 1 en 12 liggen.")
-        return month
-
-    def _period_title(self, year: int, month: int | None) -> str:
-        return f"{year}" if month is None else f"{year}-{month:02d}"
-
-    def get_sales_report_per_product_range(
-        self,
-        date_from: str,
-        date_to: str,
-    ) -> list[sqlite3.Row]:
-        start_at, end_at = self._date_range_bounds(date_from, date_to)
-
-        return self.conn.execute(
-            """
-            SELECT
-                p.name AS product_name,
-                COALESCE(SUM(si.quantity), 0) AS quantity_sold,
-                COALESCE(SUM(si.line_total), 0) AS revenue,
-                COALESCE(SUM(si.line_profit), 0) AS profit
-            FROM sale_items si
-            JOIN sales s ON s.id = si.sale_id
-            LEFT JOIN products p ON p.id = si.product_id
-            WHERE s.created_at >= ? AND s.created_at <= ?
-            GROUP BY p.id, p.name
-            ORDER BY revenue DESC, product_name COLLATE NOCASE
-            """,
-            (start_at, end_at),
-        ).fetchall()
-        
-    def _date_range_bounds(
-        self,
-        date_from: str,
-        date_to: str,
-    ) -> tuple[str, str]:
-        start_at = f"{date_from.strip()} 00:00:00"
-        end_at = f"{date_to.strip()} 23:59:59"
-
-        return start_at, end_at
-        
     def get_margin_report_monthly(
         self,
         date_from: str,
         date_to: str,
     ) -> list[sqlite3.Row]:
-        start_at, end_at = self._date_range_bounds(date_from, date_to)
+        start_at, end_at = self.db._date_range_bounds(date_from, date_to)
 
         return self.db.conn.execute(
             """
@@ -125,7 +132,7 @@ class ReportScreen(Screen):
             """,
             (start_at, end_at),
         ).fetchall()
-        
+
     def _get_last_report_export_dir(self) -> Path:
             saved_dir = self.db.get_setting("last_report_export_dir", "").strip()
             if saved_dir:
@@ -166,7 +173,7 @@ class ReportScreen(Screen):
         selected_path = Path(selected_file)
         self.db.set_setting("last_report_export_dir", str(selected_path.parent))
         return selected_path
-    
+
     def _make_table_cell(
         self,
         text: str,
@@ -198,11 +205,11 @@ class ReportScreen(Screen):
             return
 
         col_widths: list[int] = []
-        for header in headers:
-            if header in {"Product", "Artikel"}:
+        for index, header in enumerate(headers):
+            if index == 0 and header != "Maand":
                 col_widths.append(int(dp(260)))
             else:
-                col_widths.append(int(dp(120)))
+                col_widths.append(int(dp(110)))
 
         total_width = sum(col_widths)
 
@@ -255,60 +262,16 @@ class ReportScreen(Screen):
             return False
 
         return (end.year, end.month) > (start.year, start.month)
-    
-    def _build_monthly_margin_summary(
-        self,
-        date_from: str,
-        date_to: str,
-    ) -> str:
-        rows = self.get_margin_report_monthly(date_from, date_to)
 
-        if not rows:
-            return ""
-
-        months: dict[str, list[sqlite3.Row]] = {}
-
-        for row in rows:
-            month = str(row["sale_month"])
-            months.setdefault(month, []).append(row)
-
-        lines: list[str] = []
-
-        for month, month_rows in months.items():
-            total_revenue = sum(float(row["revenue"]) for row in month_rows)
-            total_profit = sum(float(row["profit"]) for row in month_rows)
-
-            margin = (
-                total_profit / total_revenue * 100
-                if total_revenue > 0
-                else 0
-            )
-
-            lines.append("")
-            lines.append(f"MAAND {month}")
-            lines.append(f"Omzet: € {total_revenue:.2f}")
-            lines.append(f"Winst: € {total_profit:.2f}")
-            lines.append(f"Marge: {margin:.1f}%")
-            lines.append("Top 3 verkocht:")
-
-            top_three = sorted(
-                month_rows,
-                key=lambda item: int(item["quantity_sold"]),
-                reverse=True,
-            )[:3]
-
-            for index, item in enumerate(top_three, start=1):
-                lines.append(
-                    f"{index}. {item['product_name']} "
-                    f"({int(item['quantity_sold'])} stuks)"
-                )
-
-        return "\n".join(lines)
-    
     def _get_report_payload(self) -> tuple[str, list[str], list[list[str]], str, str]:
         report_type = str(self.report_type)
-        date_from = self.report_date_from.strip()
-        date_to = self.report_date_to.strip()
+        if report_type == "Voorraad":
+            date_from = self.report_date_from.strip()
+            date_to = self.report_date_to.strip()
+        else:
+            date_from, date_to = self._validated_range(
+                self.report_date_from, self.report_date_to
+            )
         period_title = f"{date_from} t/m {date_to}"
 
         if report_type == "Verkoop per artikel":
@@ -319,7 +282,7 @@ class ReportScreen(Screen):
             total_qty = 0
             total_revenue = 0.0
             total_profit = 0.0
-         
+
             for row in rows:
                 qty = int(row["quantity_sold"])
                 revenue = float(row["revenue"])
@@ -343,32 +306,40 @@ class ReportScreen(Screen):
                 f"Totaal omzet: € {total_revenue:.2f}\n"
                 f"Totaal winst: € {total_profit:.2f}"
             )
-            
+
         elif report_type == "Inkoop":
             rows = self.db.get_purchase_report_range(date_from, date_to)
 
-            headers = ["Artikel", "Aantal", "Inkoop"]
+            headers = ["Artikel", "Aantal", "Inkoop", "Statiegeld"]
             data_rows = []
             total_qty = 0
             total_purchase = 0.0
+            total_deposit = 0.0
 
             for row in rows:
                 qty = int(row["quantity_bought"])
                 purchase_total = float(row["purchase_total"])
+                deposit_total = float(row["deposit_total"])
                 total_qty += qty
                 total_purchase += purchase_total
+                total_deposit += deposit_total
 
                 data_rows.append(
                     [
                         str(row["product_name"]),
                         str(qty),
-                        f"€ {purchase_total:.2f}",
+                        _euro(purchase_total),
+                        _euro(deposit_total),
                     ]
                 )
 
+            costs = self.db.get_period_costs(date_from, date_to)
             totals = (
                 f"Totaal aantal: {total_qty}\n"
-                f"Totaal inkoop: € {total_purchase:.2f}"
+                f"Totaal inkoop: € {total_purchase:.2f}\n"
+                f"Statiegeld betaald: € {total_deposit:.2f}\n"
+                f"Statiegeld terugontvangen: € {costs['deposit_returned']:.2f}\n"
+                f"Statiegeld niet terug: € {total_deposit - costs['deposit_returned']:.2f}"
             )
 
         elif report_type == "Winst/marge":
@@ -387,7 +358,7 @@ class ReportScreen(Screen):
             for row in rows:
                 qty = int(row["quantity_sold"])
                 total_qty += qty
-                
+
                 revenue = float(row["revenue"])
                 cost_total = float(row["cost_total"])
                 profit = float(row["profit"])
@@ -421,17 +392,6 @@ class ReportScreen(Screen):
                 else 0.0
             )
 
-            monthly_summary = ""
-
-            if self._date_range_is_more_than_one_month(
-                date_from,
-                date_to,
-            ):
-                monthly_summary = self._build_monthly_margin_summary(
-                    date_from,
-                    date_to,
-                )
-
             unique_products = len(rows)
 
             payment_summary = self.db.get_payment_summary_range(
@@ -443,7 +403,7 @@ class ReportScreen(Screen):
                 int(payment_summary["Pin"]["count"])
                 + int(payment_summary["Contant"]["count"])
             )
-            
+
             if self._date_range_is_more_than_one_month(
                 date_from,
                 date_to,
@@ -452,6 +412,11 @@ class ReportScreen(Screen):
                     date_from,
                     date_to,
                 )
+
+            costs = self.db.get_period_costs(date_from, date_to)
+            deposit_not_returned = costs["deposit_paid"] - costs["deposit_returned"]
+            net_profit = total_profit - costs["pin_fee"] - deposit_not_returned
+            net_margin_pct = net_profit / total_revenue * 100.0 if total_revenue > 0 else 0.0
 
             totals = (
                 f"=== VERKOOP ===\n"
@@ -462,12 +427,20 @@ class ReportScreen(Screen):
                 f"Omzet: € {total_revenue:.2f}\n"
                 f"Inkoop verkochte artikelen: € {total_cost:.2f}\n"
                 f"Brutowinst: € {total_profit:.2f}\n"
-                f"Gemiddelde marge: {total_margin_pct:.1f}%\n\n"
-                
+                f"Gemiddelde marge (bruto): {total_margin_pct:.1f}%\n\n"
+
+                f"=== KOSTEN ===\n"
+                f"Pinkosten: € {costs['pin_fee']:.2f}\n"
+                f"Statiegeld betaald: € {costs['deposit_paid']:.2f}\n"
+                f"Statiegeld terugontvangen: € {costs['deposit_returned']:.2f}\n"
+                f"Statiegeld niet terug: € {deposit_not_returned:.2f}\n"
+                f"Nettowinst: € {net_profit:.2f}\n"
+                f"Nettomarge: {net_margin_pct:.1f}%\n\n"
+
                 f"=== VOORRAAD ===\n"
                 f"Totaal geboekte inkoop: € {total_purchase_booked:.2f}\n"
                 f"Nog niet verkochte voorraad (inkoopwaarde): € {purchase_difference:.2f}\n\n"
-                
+
                 f"=== BETALINGEN ===\n"
                 f"PIN\n"
                 f"Bonnen: {int(payment_summary['Pin']['count'])}\n"
@@ -476,8 +449,25 @@ class ReportScreen(Screen):
                 f"Contant\n"
                 f"Bonnen: {int(payment_summary['Contant']['count'])}\n"
                 f"Omzet: € {payment_summary['Contant']['amount']:.2f}\n"
-                            )
-            
+            )
+
+        elif report_type == "Maandoverzicht":
+            headers, data_rows, totals = self._build_monthly_overview(date_from, date_to)
+
+        elif report_type == "Vergelijking perioden":
+            compare_from, compare_to = self._validated_range(
+                self.compare_date_from, self.compare_date_to, "Periode B:"
+            )
+            headers, data_rows, totals = self._build_period_comparison(
+                date_from, date_to, compare_from, compare_to
+            )
+            period_title = (
+                f"A: {date_from} t/m {date_to}  vs  B: {compare_from} t/m {compare_to}"
+            )
+
+        elif report_type == "Overzicht per maand/jaar":
+            headers, data_rows, totals = self._build_period_columns(date_from, date_to)
+
         elif report_type == "Voorraad":
             rows = self.db.get_stock_report()
 
@@ -508,11 +498,175 @@ class ReportScreen(Screen):
 
         if report_type == "Voorraad":
             title = "Voorraad"
+        elif report_type in COMPARE_TYPES:
+            title = f"{report_type} ({self.group_by.lower()}) - {period_title}"
         else:
             title = f"{report_type} - {period_title}"
 
         return title, headers, data_rows, report_type, totals
-    
+
+    def _build_monthly_overview(
+        self, date_from: str, date_to: str
+    ) -> tuple[list[str], list[list[str]], str]:
+        months = self.db.get_monthly_overview(date_from, date_to)
+        headers = [
+            "Maand", "Bonnen", "Omzet", "Pin", "Contant", "Inkoop",
+            "Brutowinst", "Pinkosten", "Nettowinst", "Marge %",
+        ]
+        rows: list[list[str]] = []
+        sums = {
+            key: 0.0
+            for key in (
+                "receipts", "revenue", "pin_revenue", "cash_revenue", "other_revenue",
+                "cost_total", "profit", "pin_fee", "pin_count", "cash_count",
+            )
+        }
+        for month in months:
+            for key in sums:
+                sums[key] += month[key]
+            net = month["profit"] - month["pin_fee"]
+            margin = net / month["revenue"] * 100 if month["revenue"] > 0 else 0.0
+            rows.append(
+                [
+                    month["month"],
+                    str(month["receipts"]),
+                    _euro(month["revenue"]),
+                    _euro(month["pin_revenue"]),
+                    _euro(month["cash_revenue"]),
+                    _euro(month["cost_total"]),
+                    _euro(month["profit"]),
+                    _euro(month["pin_fee"]),
+                    _euro(net),
+                    f"{margin:.1f}%",
+                ]
+            )
+
+        costs = self.db.get_period_costs(date_from, date_to)
+        deposit_not_returned = costs["deposit_paid"] - costs["deposit_returned"]
+        net_total = sums["profit"] - sums["pin_fee"] - deposit_not_returned
+        pin_and_cash = sums["pin_revenue"] + sums["cash_revenue"]
+        pin_share = sums["pin_revenue"] / pin_and_cash * 100 if pin_and_cash > 0 else 0.0
+
+        lines = [
+            "=== TOTAAL PERIODE ===",
+            f"Bonnen: {int(sums['receipts'])}",
+            f"Omzet: € {sums['revenue']:.2f}",
+            f"Pin: € {sums['pin_revenue']:.2f} ({int(sums['pin_count'])} bonnen, {pin_share:.1f}%)",
+            f"Contant: € {sums['cash_revenue']:.2f} ({int(sums['cash_count'])} bonnen)",
+        ]
+        if sums["other_revenue"] > 0.005:
+            lines.append(f"Overig (o.a. historische import): € {sums['other_revenue']:.2f}")
+        lines += [
+            f"Brutowinst: € {sums['profit']:.2f}",
+            f"Pinkosten: € {sums['pin_fee']:.2f}",
+            f"Statiegeld niet terug: € {deposit_not_returned:.2f}",
+            f"Nettowinst: € {net_total:.2f}",
+        ]
+        return headers, rows, "\n".join(lines)
+
+    @staticmethod
+    def _metric_value(row: Any, metric: str) -> float:
+        if metric == "Aantal":
+            return float(row["quantity"])
+        if metric == "Winst":
+            return float(row["profit"])
+        return float(row["revenue"])
+
+    @staticmethod
+    def _format_metric(value: float, metric: str) -> str:
+        if metric == "Aantal":
+            return str(int(round(value)))
+        return _euro(value)
+
+    def _build_period_comparison(
+        self, a_from: str, a_to: str, b_from: str, b_to: str
+    ) -> tuple[list[str], list[list[str]], str]:
+        group_by = self.group_by
+        rows_a = self.db.get_sales_grouped(a_from, a_to, group_by=group_by)
+        rows_b = self.db.get_sales_grouped(b_from, b_to, group_by=group_by)
+
+        data: dict[str, dict[str, float]] = {}
+        for key, rows in (("a", rows_a), ("b", rows_b)):
+            for row in rows:
+                entry = data.setdefault(
+                    str(row["label"]),
+                    {"qa": 0, "qb": 0, "ra": 0.0, "rb": 0.0, "pa": 0.0, "pb": 0.0},
+                )
+                entry[f"q{key}"] += int(row["quantity"])
+                entry[f"r{key}"] += float(row["revenue"])
+                entry[f"p{key}"] += float(row["profit"])
+
+        headers = [group_by, "Aantal A", "Aantal B", "Omzet A", "Omzet B", "Verschil", "Verschil %"]
+        ordered = sorted(data.items(), key=lambda item: -(item[1]["ra"] + item[1]["rb"]))
+        rows_out = [
+            [
+                label,
+                str(int(values["qa"])),
+                str(int(values["qb"])),
+                _euro(values["ra"]),
+                _euro(values["rb"]),
+                f"€ {values['rb'] - values['ra']:+.2f}",
+                _pct_change(values["ra"], values["rb"]),
+            ]
+            for label, values in ordered
+        ]
+
+        tot = {key: sum(v[key] for v in data.values()) for key in ("qa", "qb", "ra", "rb", "pa", "pb")}
+        totals = (
+            f"=== PERIODE A ===\n"
+            f"Periode: {a_from} t/m {a_to}\n"
+            f"Aantal: {int(tot['qa'])}\n"
+            f"Omzet: € {tot['ra']:.2f}\n"
+            f"Brutowinst: € {tot['pa']:.2f}\n\n"
+            f"=== PERIODE B ===\n"
+            f"Periode: {b_from} t/m {b_to}\n"
+            f"Aantal: {int(tot['qb'])}\n"
+            f"Omzet: € {tot['rb']:.2f}\n"
+            f"Brutowinst: € {tot['pb']:.2f}\n\n"
+            f"=== VERSCHIL (B - A) ===\n"
+            f"Omzet: € {tot['rb'] - tot['ra']:+.2f} ({_pct_change(tot['ra'], tot['rb'])})\n"
+            f"Brutowinst: € {tot['pb'] - tot['pa']:+.2f} ({_pct_change(tot['pa'], tot['pb'])})"
+        )
+        return headers, rows_out, totals
+
+    def _build_period_columns(
+        self, date_from: str, date_to: str
+    ) -> tuple[list[str], list[list[str]], str]:
+        group_by = self.group_by
+        metric = self.metric
+        interval = self.interval
+        rows = self.db.get_sales_grouped(date_from, date_to, group_by=group_by, interval=interval)
+
+        periods = sorted({str(row["period_key"]) for row in rows})
+        table: dict[str, dict[str, float]] = {}
+        for row in rows:
+            table.setdefault(str(row["label"]), {})[str(row["period_key"])] = self._metric_value(row, metric)
+
+        ordered = sorted(table.items(), key=lambda item: -sum(item[1].values()))
+        headers = [group_by, *periods, "Totaal"]
+        rows_out: list[list[str]] = []
+        for label, values in ordered:
+            rows_out.append(
+                [label]
+                + [self._format_metric(values.get(period, 0.0), metric) for period in periods]
+                + [self._format_metric(sum(values.values()), metric)]
+            )
+
+        if group_by != "Totaal" and rows_out:
+            column_totals = [sum(values.get(period, 0.0) for values in table.values()) for period in periods]
+            rows_out.append(
+                ["TOTAAL"]
+                + [self._format_metric(value, metric) for value in column_totals]
+                + [self._format_metric(sum(column_totals), metric)]
+            )
+
+        totals = (
+            f"Waarde: {metric}\n"
+            f"Indeling: {group_by} per {interval.lower()}\n"
+            f"Aantal {interval.lower()}en: {len(periods)}"
+        )
+        return headers, rows_out, totals
+
     def _build_monthly_margin_rows(
         self,
         date_from: str,
@@ -529,6 +683,9 @@ class ReportScreen(Screen):
             month = str(row["sale_month"])
             months.setdefault(month, []).append(row)
 
+        overview_by_month = {
+            item["month"]: item for item in self.db.get_monthly_overview(date_from, date_to)
+        }
         result: list[list[str]] = []
 
         for month, rows in months.items():
@@ -565,6 +722,19 @@ class ReportScreen(Screen):
                         f"€ {cost:.2f}",
                         f"€ {profit:.2f}",
                         f"{margin:.1f}%",
+                    ]
+                )
+
+            overview = overview_by_month.get(month)
+            if overview is not None:
+                net = overview["profit"] - overview["pin_fee"]
+                result.extend(
+                    [
+                        [f"Totaal {month}", "", _euro(overview["revenue"]), _euro(overview["cost_total"]), _euro(overview["profit"]), ""],
+                        [f"  Pin ({overview['pin_count']} bonnen)", "", _euro(overview["pin_revenue"]), "", "", ""],
+                        [f"  Contant ({overview['cash_count']} bonnen)", "", _euro(overview["cash_revenue"]), "", "", ""],
+                        ["  Pinkosten", "", "", "", f"- {_euro(overview['pin_fee'])}", ""],
+                        ["  Nettowinst", "", "", "", _euro(net), ""],
                     ]
                 )
 
@@ -609,8 +779,10 @@ class ReportScreen(Screen):
             )
 
         return result
-                    
+
     def generate_report(self) -> None:
+        if self.pin_fee_text.strip() and self.pin_fee_text.strip() != f"{self.db.get_pin_fee_pct():g}":
+            self.save_pin_fee_pct(self.pin_fee_text)
         try:
             title, headers, rows, _report_type, totals = self._get_report_payload()
         except ValueError as exc:
@@ -664,9 +836,14 @@ class ReportScreen(Screen):
             writer.writerow([title])
             writer.writerow(headers)
             writer.writerows(rows)
+            if _totals.strip():
+                writer.writerow([])
+                for line in _totals.split("\n"):
+                    if line.strip():
+                        writer.writerow([part.strip() for part in line.split(":", 1)])
 
         self.status_text = f"CSV opgeslagen: {path.name}"
-        
+
     def export_pdf(self) -> None:
         if not REPORTLAB_AVAILABLE:
             self.status_text = "PDF export is niet beschikbaar op dit apparaat."
@@ -700,9 +877,10 @@ class ReportScreen(Screen):
             path = REPORT_DIR / filename
 
         styles = getSampleStyleSheet()
+        page_size = landscape(A4) if len(headers) >= 8 else A4
         doc = SimpleDocTemplate(
             str(path),
-            pagesize=A4,
+            pagesize=page_size,
             leftMargin=14 * mm,
             rightMargin=14 * mm,
             topMargin=24 * mm,
@@ -713,9 +891,14 @@ class ReportScreen(Screen):
 
         if self.report_type == "Voorraad":
             period_text = "Periode: actuele voorraad"
+        elif self.report_type == "Vergelijking perioden":
+            period_text = (
+                f"Periode A: {self.report_date_from.strip()} t/m {self.report_date_to.strip()}  |  "
+                f"Periode B: {self.compare_date_from.strip()} t/m {self.compare_date_to.strip()}"
+            )
         else:
             period_text = f"Periode: {self.report_date_from.strip()} t/m {self.report_date_to.strip()}"
-            
+
         exported_text = f"Gegenereerd op: {datetime.now().strftime('%Y-%m-%d %H:%M')}"
 
         small_style = styles["Normal"].clone("small_style")
@@ -753,7 +936,7 @@ class ReportScreen(Screen):
         else:
             data.append(["Geen gegevens"] + [""] * (len(headers) - 1))
 
-        usable_width = A4[0] - (14 * mm) - (14 * mm)
+        usable_width = page_size[0] - (14 * mm) - (14 * mm)
 
         if len(headers) == 3:
             col_widths = [usable_width * 0.50, usable_width * 0.15, usable_width * 0.35]
@@ -784,19 +967,12 @@ class ReportScreen(Screen):
                 usable_width * 0.14,
             ]
 
-        elif len(headers) == 7:
-            col_widths = [
-                usable_width * 0.12,
-                usable_width * 0.26,
-                usable_width * 0.09,
-                usable_width * 0.14,
-                usable_width * 0.14,
-                usable_width * 0.14,
-                usable_width * 0.11,
-            ]
-
         else:
-            col_widths = None
+            first_share = 0.10 if headers and headers[0] == "Maand" else 0.24
+            other_share = (1 - first_share) / max(len(headers) - 1, 1)
+            col_widths = [usable_width * first_share] + [
+                usable_width * other_share for _ in headers[1:]
+            ]
 
         table = Table(data, colWidths=col_widths, repeatRows=1)
         table.setStyle(
@@ -818,7 +994,7 @@ class ReportScreen(Screen):
 
         elements.append(table)
         elements.append(Spacer(1, 8 * mm))
-        
+
         summary_data = []
 
         for line in totals.split("\n"):
@@ -839,7 +1015,7 @@ class ReportScreen(Screen):
 
         summary_table = Table(
             summary_data,
-            colWidths=[80 * mm, 40 * mm],
+            colWidths=[75 * mm, 70 * mm],
         )
 
         summary_table.setStyle(
@@ -876,19 +1052,20 @@ class ReportScreen(Screen):
         def draw_header(pdf_canvas, pdf_doc):
             pdf_canvas.saveState()
             pdf_canvas.setFont("Helvetica", 9)
+            page_width, page_height = pdf_doc.pagesize
             pdf_canvas.drawString(
-            pdf_doc.leftMargin,
-            A4[1] - 10 * mm,
-            "Speelakker Kassa"
-        )
+                pdf_doc.leftMargin,
+                page_height - 10 * mm,
+                "Speelakker Kassa",
+            )
 
             if LOGO_FILE.exists():
                 try:
                     img = ImageReader(str(LOGO_FILE))
                     logo_w = 28 * mm
                     logo_h = 14 * mm
-                    x = A4[0] - pdf_doc.rightMargin - logo_w
-                    y = A4[1] - 16 * mm
+                    x = page_width - pdf_doc.rightMargin - logo_w
+                    y = page_height - 16 * mm
                     pdf_canvas.drawImage(
                         img,
                         x,
@@ -905,7 +1082,7 @@ class ReportScreen(Screen):
             pdf_canvas.setFont("Helvetica", 9)
 
             pdf_canvas.drawRightString(
-                A4[0] - pdf_doc.rightMargin - 2 * mm,
+                page_width - pdf_doc.rightMargin - 2 * mm,
                 10 * mm,
                 f"Pagina {page_number}"
             )
@@ -914,4 +1091,3 @@ class ReportScreen(Screen):
 
         doc.build(elements, onFirstPage=draw_header, onLaterPages=draw_header)
         self.status_text = f"PDF opgeslagen: {path.name}"
-    

@@ -6,4 +6,6 @@ from kivy.uix.screenmanager import Screen
 
 
 class AdminInventorySubScreen(Screen):
-    owner = ObjectProperty(None)
+    # rebind=True: anders werken labels als "root.owner.detail_title" niet mee
+    # wanneer owner na het opbouwen van het scherm wordt ingevuld.
+    owner = ObjectProperty(None, rebind=True)

@@ -184,6 +184,10 @@ class POSScreen(Screen):
         except ValueError as exc:
             self.status_text = str(exc)
             return
+        except Exception as exc:
+            # Nooit de kassa laten crashen tijdens afrekenen; winkelwagen blijft staan.
+            self.status_text = f"Afrekenen mislukt: {exc}"
+            return
 
         self.selected_product_id = None
         self.refresh_products()

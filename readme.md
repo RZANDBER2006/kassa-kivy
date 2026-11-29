@@ -1,17 +1,75 @@
 # Speelakker Kassa
 
-Kassa-app voor De Speelakker.
+Kassa-app voor De Speelakker, gemaakt met Kivy. Dezelfde app draait op twee plekken:
+
+- **Tablet (Android)**: de kassa voor de vrijwilligers. Admin bevat alleen Sync.
+- **Windows**: beheer van artikelen, voorraad en inkoop, en de rapporten.
+
+De tablet heeft geen internet. Gegevens gaan via JSON-bestanden op Google Drive
+(`KassaSync`) heen en weer, ongeveer 1 à 2 keer per maand.
+
+Huidige versie: **v0.5.0**. Zie [changelog.md](changelog.md).
 
 ## Functies
 
-- Verkoopregistratie
-- Voorraadbeheer
-- Synchronisatie tablet ↔ Windows
-- PDF-rapportages
-- CSV-export
-- Android (Kivy)
-- Windows beheeromgeving
+**Kassa (tablet en Windows)**
+- Artikelen per categorie, winkelwagen, afrekenen met PIN of contant (met wisselgeld)
+- Laatste bon en dagomzet
 
-## Versie
+**Beheer (Windows)**
+- Artikelen beheren: prijs, kostprijs, statiegeld per stuk, afbeelding, verkoopbaar aan/uit
+- Inkoop boeken (aantal, kostprijs, statiegeld), voorraad corrigeren na een telling
+- Statiegeld terugontvangen boeken (totaalbedrag)
 
-Huidige versie: v0.4.5
+**Rapporten (Windows)**, met export naar PDF en CSV
+- Verkoop per artikel
+- Inkoop (inclusief statiegeld)
+- Winst/marge: brutowinst, pinkosten, statiegeld, nettowinst, en per maand de verdeling pin/contant
+- Maandoverzicht: per maand bonnen, omzet, pin, contant, inkoop, winst, pinkosten en marge
+- Vergelijking perioden: twee perioden naast elkaar, per artikel, categorie of totaal
+- Overzicht per maand/jaar: maanden of jaren als kolommen, voor omzet, aantal of winst
+- Voorraad
+
+Het percentage pinkosten (standaard 1,85%) stel je in rechtsonder in Rapporten.
+
+## Synchronisatie
+
+| Stap | Waar | Knop |
+|---|---|---|
+| 1. Verkopen naar Windows | Tablet | Admin → Sync → **Verkopen exporteren** (opslaan op de Drive) |
+| 2. Verkopen inlezen | Windows | Admin → Sync → **Verkopen importeren**. De voorraad wordt afgeboekt. |
+| 3. Artikelen en voorraad naar de tablet | Windows | Admin → Sync → **Updates exporteren** |
+| 4. Updates inlezen | Tablet | Admin → Sync → **Updates ophalen** |
+
+Dubbel importeren kan geen kwaad: verkopen die al bekend zijn, worden overgeslagen.
+Na stap 4 weet de tablet welke verkopen Windows al heeft. Die worden daarna niet meer opnieuw geëxporteerd.
+
+## Nieuwe versie op de tablet installeren
+
+1. **Eerst** op de tablet de verkopen exporteren en op Windows importeren.
+   Bij het installeren van v0.5.0 vanaf v0.4.x begint de tablet met een lege database.
+2. APK installeren.
+3. Op Windows **Updates exporteren** en op de tablet **Updates ophalen**.
+4. Controleren: rechtsonder op het kassascherm staat de nieuwe versie, en Sync toont "Openstaand: 0".
+
+## Starten op Windows
+
+- `start kassa.bat`: de gewone kassa- en beheeromgeving.
+- `start tablet-weergave (test).bat`: bekijk de tabletweergave op de pc, op een kopie
+  van de database. Wat je hier doet, komt niet in de echte kassa terecht.
+
+## Waar staan de gegevens?
+
+| Wat | Locatie |
+|---|---|
+| Database Windows | `data\kassa.db` (in deze map) |
+| Database tablet | app-map op de tablet die bij updates bewaard blijft |
+| Dagelijkse backups (14 dagen) | Windows: `KassaSync\backups` op de Drive. Tablet: naast de database |
+| Sync-bestanden | `KassaSync\From_tablet` en `KassaSync\to_tablet` op de Drive |
+| Artikelafbeeldingen | `KassaSync\images` op de Drive, en `data\images` in de app |
+
+## Ontwikkeling
+
+- Python 3.13 met Kivy 2.3 in `.venv`. Reportlab is nodig voor PDF-rapporten op Windows.
+- APK bouwen met buildozer (`buildozer.spec`). `.db`-bestanden en `tests/` gaan niet mee in de APK.
+- Tests draaien: `.venv\Scripts\python -m unittest discover tests`

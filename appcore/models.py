@@ -20,6 +20,7 @@ class Product:
     tax_enabled: bool
     image_path: str
     available_for_sale: bool
+    deposit: float = 0.0
 
 
 @dataclass

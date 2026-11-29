@@ -5,10 +5,10 @@ package.name = speelakkerkassa
 package.domain = speelakker.nl
 
 source.dir = .
-source.include_exts = py,kv,png,jpg,jpeg,svg,json,txt,csv,db
-source.exclude_dirs = .git,.venv,venv,__pycache__,build,dist,bin,tests,docs,.idea,.vscode
+source.include_exts = py,kv,png,jpg,jpeg,svg,json,txt,csv
+source.exclude_dirs = .git,.venv,venv,__pycache__,build,dist,bin,tests,docs,.idea,.vscode,backups,KassaSync,data/backups,data/exports,data/reports
 
-version = 0.4.5
+version = 0.5.0
 
 orientation = landscape
 fullscreen = 1

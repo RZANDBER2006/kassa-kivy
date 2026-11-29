@@ -14,7 +14,7 @@ from kivy.properties import BooleanProperty, NumericProperty, ObjectProperty, St
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.screenmanager import Screen
 
-from app_config import KASSASYNC_DIR, SYNC_ARCHIVE_DIR
+from app_config import KASSASYNC_DIR, SYNC_ARCHIVE_DIR, clear_path_cache
 from appcore.database import Database
 from appcore.models import Product
 from appcore.widgets import AdminRow
@@ -29,12 +29,15 @@ class ProductFormValues:
     image_path: str
     price_text: str
     cost_text: str
+    deposit_text: str
     track_stock: bool
     tax_enabled: bool
     available_for_sale: bool
 
 class AdminProductsSubScreen(Screen):
-    owner = ObjectProperty(None)
+    # rebind=True: anders werken labels als "root.owner.detail_title" niet mee
+    # wanneer owner na het opbouwen van het scherm wordt ingevuld.
+    owner = ObjectProperty(None, rebind=True)
 
 
 class ProductsScreen(Screen):
@@ -62,6 +65,7 @@ class ProductsScreen(Screen):
             image_path=product_ids.product_image_path_input.text.strip(),
             price_text=product_ids.product_price_input.text,
             cost_text=product_ids.product_cost_input.text,
+            deposit_text=product_ids.product_deposit_input.text,
             track_stock=product_ids.product_track_stock.state == "down",
             tax_enabled=product_ids.product_tax_enabled.state == "down",
             available_for_sale=product_ids.product_available_for_sale.state == "down",
@@ -81,6 +85,7 @@ class ProductsScreen(Screen):
             "description": form_values.description,
             "price": self._parse_product_price(form_values.price_text, "Verkoopprijs"),
             "cost": self._parse_product_price(form_values.cost_text, "Kostprijs"),
+            "deposit": self._parse_product_price(form_values.deposit_text, "Statiegeld"),
             "barcode": form_values.barcode,
             "image_path": form_values.image_path,
             "track_stock": form_values.track_stock,
@@ -315,6 +320,7 @@ class ProductsScreen(Screen):
             f"SKU: {product.sku or '-'}\n"
             f"Prijs: € {product.price:.2f}\n"
             f"Kostprijs: € {product.cost:.2f}\n"
+            f"Statiegeld: € {product.deposit:.2f}\n"
             f"Voorraad: {product.stock}\n"
             f"Beschikbaar: {'Ja' if product.available_for_sale else 'Nee'}\n"
             f"Voorraad bijhouden: {'Ja' if product.track_stock else 'Nee'}\n"
@@ -328,6 +334,7 @@ class ProductsScreen(Screen):
 
         inventory_ids = self._inventory_ids()
         inventory_ids.purchase_cost.text = f"{product.cost:.2f}"
+        inventory_ids.purchase_deposit.text = f"{product.deposit:.2f}"
         if not inventory_ids.purchase_date.text.strip():
             inventory_ids.purchase_date.text = datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -424,11 +431,14 @@ class ProductsScreen(Screen):
                 self.status_text = "App niet beschikbaar."
                 return
 
-            path, count = app.import_catalog_sync(file_path=Path(self._pending_catalog_import_path))
+            _path, count = app.import_catalog_sync(
+                file_path=Path(self._pending_catalog_import_path),
+                move_to_archive=False,
+            )
             self.refresh_products()
             self.on_products_changed()
             self.refresh_sync_status()
-            self.status_text = f"Update geïmporteerd: {path.name} ({count} producten)"
+            self.status_text = f"Updates opgehaald: {count} artikelen en voorraad bijgewerkt."
         except ValueError as exc:
             self.status_text = str(exc)
         except Exception as exc:
@@ -564,6 +574,7 @@ class ProductsScreen(Screen):
                 image_candidate = Path(image_path)
                 if image_candidate.is_absolute() and image_candidate.exists():
                     self.db.set_setting("last_images_dir", str(image_candidate.parent))
+                    clear_path_cache()
 
             if is_update:
                 self.db.update_product_basic(
@@ -686,11 +697,19 @@ class ProductsScreen(Screen):
                         self.status_text = "Import geannuleerd."
                         return
 
-                path, count = app.import_sales_from_tablet_sync(file_path=selected_file)
+                result = app.import_sales_from_tablet_sync(file_path=selected_file)
+                path, count = result
                 self.refresh_products()
                 self.on_products_changed()
                 self.refresh_sync_status()
-                self.status_text = f"Verkopen geïmporteerd: {path.name} ({count} verkopen)"
+                message = (
+                    f"Verkopen geïmporteerd: {path.name} ({count} nieuw, "
+                    f"{getattr(result, 'duplicates', 0)} al bekend, voorraad bijgewerkt)"
+                )
+                conflicts = getattr(result, "conflicts", 0)
+                if conflicts:
+                    message += f" - LET OP: {conflicts} met dubbel verkoopnummer, apart opgeslagen"
+                self.status_text = message
                 return
 
             self.status_text = "Onbekende sync-actie."
@@ -757,6 +776,7 @@ class ProductsScreen(Screen):
 
         selected_path = Path(selected_file)
         self.db.set_setting("last_images_dir", str(selected_path.parent))
+        clear_path_cache()
 
         image_path_value = f"images/{selected_path.name}"
 
@@ -865,16 +885,22 @@ class ProductsScreen(Screen):
         lines: list[str] = []
         total_qty = 0
         total_value = 0.0
+        total_deposit = 0.0
 
         for row in rows:
             qty = int(row["quantity"])
             unit_cost = float(row["unit_cost"])
+            deposit_per_unit = float(row["deposit_per_unit"] or 0)
             line_total = qty * unit_cost
             total_qty += qty
             total_value += line_total
+            total_deposit += qty * deposit_per_unit
 
+            deposit_text = (
+                f" | statiegeld € {qty * deposit_per_unit:.2f}" if deposit_per_unit else ""
+            )
             lines.append(
-                f"{row['created_at']} | {row['product_name']} | +{qty} | € {unit_cost:.2f} | totaal € {line_total:.2f}"
+                f"{row['created_at']} | {row['product_name']} | +{qty} | € {unit_cost:.2f} | totaal € {line_total:.2f}{deposit_text}"
             )
             if str(row["note"] or "").strip():
                 lines.append(f"  {row['note']}")
@@ -882,14 +908,26 @@ class ProductsScreen(Screen):
         lines.append("")
         lines.append(f"Totaal aantal: {total_qty}")
         lines.append(f"Totaal inkoopwaarde: € {total_value:.2f}")
+        if total_deposit:
+            lines.append(f"Totaal statiegeld betaald: € {total_deposit:.2f}")
+
+        returns = self.db.get_deposit_returns(limit=10)
+        if returns:
+            lines.append("")
+            lines.append("Laatste statiegeld retour:")
+            for row in returns:
+                note = f" | {row['note']}" if str(row["note"] or "").strip() else ""
+                lines.append(f"{row['created_at']} | € {float(row['amount']):.2f}{note}")
 
         self.purchase_history_text = "\n".join(lines)
 
     def _show_admin_tab(self, tab_name: str) -> None:
         app = App.get_running_app()
 
-        if app and app.is_tablet_mode() and tab_name != "sync":
-            return
+        # Op de tablet is Admin alleen voor syncen (vrijwilligers mogen geen
+        # artikelen wijzigen). Elk ander tabblad wordt daar Sync.
+        if app and app.is_tablet_mode():
+            tab_name = "sync"
 
         if tab_name == "inventory" and app and not app.is_windows_mode():
             return
@@ -1026,6 +1064,34 @@ class ProductsScreen(Screen):
         self._apply_product_details(product)
         self._fill_product_selection_fields(product)
         self._after_product_selected()
+    def register_deposit_return_from_input(self) -> None:
+        inventory_ids = self._inventory_ids()
+        amount_raw = inventory_ids.deposit_return_amount.text.strip().replace(",", ".")
+        if not amount_raw:
+            self.status_text = "Voer het teruggekregen statiegeldbedrag in."
+            return
+        try:
+            amount = float(amount_raw)
+        except ValueError:
+            self.status_text = "Bedrag statiegeld is ongeldig."
+            return
+
+        try:
+            created_at = self._parse_purchase_datetime(inventory_ids.purchase_date.text)
+            self.db.register_deposit_return(
+                amount=amount,
+                created_at=created_at,
+                note=inventory_ids.purchase_note.text.strip(),
+            )
+        except ValueError as exc:
+            self.status_text = str(exc)
+            return
+
+        inventory_ids.deposit_return_amount.text = ""
+        inventory_ids.purchase_note.text = ""
+        self._refresh_purchase_history()
+        self.status_text = f"Statiegeld retour geboekt: € {amount:.2f}"
+
     def adjust_stock_from_input(self) -> None:
         product = self._get_selected_product()
         if product is None:
@@ -1057,6 +1123,7 @@ class ProductsScreen(Screen):
         inventory_ids = self._inventory_ids()
         quantity_raw = inventory_ids.purchase_quantity.text.strip()
         cost_raw = inventory_ids.purchase_cost.text.strip().replace(",", ".")
+        deposit_raw = inventory_ids.purchase_deposit.text.strip().replace(",", ".")
         date_raw = inventory_ids.purchase_date.text.strip()
         note = inventory_ids.purchase_note.text.strip()
 
@@ -1088,6 +1155,15 @@ class ProductsScreen(Screen):
             return
 
         try:
+            deposit_per_unit = float(deposit_raw) if deposit_raw else 0.0
+        except ValueError:
+            self.status_text = "Statiegeld is ongeldig."
+            return
+        if deposit_per_unit < 0:
+            self.status_text = "Statiegeld mag niet negatief zijn."
+            return
+
+        try:
             created_at = self._parse_purchase_datetime(date_raw)
         except ValueError as exc:
             self.status_text = str(exc)
@@ -1100,6 +1176,7 @@ class ProductsScreen(Screen):
                 unit_cost=unit_cost,
                 note=note,
                 created_at=created_at,
+                deposit_per_unit=deposit_per_unit,
             )
         except ValueError as exc:
             self.status_text = str(exc)
@@ -1134,7 +1211,7 @@ class ProductsScreen(Screen):
         product_ids.product_price_input.text = ""
         product_ids.product_cost_input.text = ""
         product_ids.product_barcode_input.text = ""
-        product_ids.product_stock_input.text = ""
+        product_ids.product_deposit_input.text = ""
         product_ids.product_image_path_input.text = ""
 
         self._set_toggle_states(
@@ -1154,7 +1231,7 @@ class ProductsScreen(Screen):
         product_ids.product_price_input.text = f"{product.price:.2f}"
         product_ids.product_cost_input.text = f"{product.cost:.2f}"
         product_ids.product_barcode_input.text = product.barcode or ""
-        product_ids.product_stock_input.text = str(product.stock)
+        product_ids.product_deposit_input.text = f"{product.deposit:.2f}" if product.deposit else ""
         product_ids.product_image_path_input.text = product.image_path or ""
 
         self._set_toggle_states(
