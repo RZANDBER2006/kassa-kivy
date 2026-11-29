@@ -17,6 +17,13 @@ def _now_text() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _tip_sql(alias: str = "si") -> str:
+    from app_config import TIP_PRODUCT_NAME
+
+    name = TIP_PRODUCT_NAME.lower().replace("'", "''")
+    return f"LOWER(TRIM({alias}.product_name)) = '{name}'"
+
+
 class Database:
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
@@ -1717,9 +1724,10 @@ class Database:
         ).fetchone()
 
         items_row = self.conn.execute(
-            """
+            f"""
             SELECT
-                COALESCE(SUM(si.quantity), 0) AS items_sold
+                COALESCE(SUM(CASE WHEN {_tip_sql()} THEN 0 ELSE si.quantity END), 0) AS items_sold,
+                COALESCE(SUM(CASE WHEN {_tip_sql()} THEN si.line_total ELSE 0 END), 0) AS tip_total
             FROM sale_items si
             JOIN sales s ON s.id = si.sale_id
             WHERE substr(s.created_at, 1, 10) = ?
@@ -1735,6 +1743,7 @@ class Database:
             "pin_revenue": float(sales_row["pin_revenue"]),
             "cash_revenue": float(sales_row["cash_revenue"]),
             "items_sold": int(items_row["items_sold"]),
+            "tip_total": float(items_row["tip_total"]),
         }
     
     # ------------------------------------------------------------------
@@ -2215,6 +2224,19 @@ class Database:
             "deposit_returned": float(deposit_returned_row["returned"]),
         }
 
+    def get_tip_total(self, date_from: str, date_to: str) -> float:
+        start_at, end_at = self._date_range_bounds(date_from, date_to)
+        row = self.conn.execute(
+            f"""
+            SELECT COALESCE(SUM(si.line_total), 0) AS tip
+            FROM sale_items si
+            JOIN sales s ON s.id = si.sale_id
+            WHERE s.created_at >= ? AND s.created_at <= ? AND {_tip_sql()}
+            """,
+            (start_at, end_at),
+        ).fetchone()
+        return float(row["tip"])
+
     def get_monthly_overview(self, date_from: str, date_to: str) -> list[dict[str, Any]]:
         """Eén regel per maand: bonnen, omzet, pin/contant, inkoop, winst, pinkosten."""
         start_at, end_at = self._date_range_bounds(date_from, date_to)
@@ -2238,11 +2260,12 @@ class Database:
             (start_at, end_at),
         ).fetchall()
         item_rows = self.conn.execute(
-            """
+            f"""
             SELECT
                 substr(s.created_at, 1, 7) AS month_key,
-                COALESCE(SUM(si.unit_cost * si.quantity), 0) AS cost_total,
-                COALESCE(SUM(si.line_profit), 0) AS profit
+                COALESCE(SUM(CASE WHEN {_tip_sql()} THEN 0 ELSE si.unit_cost * si.quantity END), 0) AS cost_total,
+                COALESCE(SUM(CASE WHEN {_tip_sql()} THEN 0 ELSE si.line_profit END), 0) AS profit,
+                COALESCE(SUM(CASE WHEN {_tip_sql()} THEN si.line_total ELSE 0 END), 0) AS tip
             FROM sale_items si
             JOIN sales s ON s.id = si.sale_id
             WHERE s.created_at >= ? AND s.created_at <= ?
@@ -2258,6 +2281,7 @@ class Database:
             item_row = items_by_month.get(month_key)
             cost_total = float(item_row["cost_total"]) if item_row else 0.0
             profit = float(item_row["profit"]) if item_row else 0.0
+            tip = float(item_row["tip"]) if item_row else 0.0
             result.append(
                 {
                     "month": month_key,
@@ -2270,6 +2294,7 @@ class Database:
                     "cash_count": int(row["cash_count"]),
                     "cost_total": cost_total,
                     "profit": profit,
+                    "tip": tip,
                     "pin_fee": float(row["pin_fee"]),
                 }
             )

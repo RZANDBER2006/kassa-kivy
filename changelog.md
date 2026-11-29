@@ -1,3 +1,23 @@
+# v0.5.2 - 29-11-2026
+
+### Nieuw
+
+- **Fooi met bedrag**: een tik op het artikel *Fooi* opent een venster met € 0,50, € 1, € 2,
+  € 5 of een ander bedrag. Tot nu toe werd fooi voor € 0,00 geboekt, waardoor de kas niet
+  klopte met de omzet. Meerdere keren fooi op één bon telt op tot één regel.
+- **Rest is fooi**: bij contant betalen zet één tik het wisselgeld om in fooi. Het
+  wisselgeld wordt dan € 0,00 en de fooi staat op de bon.
+- **Fooi apart in de rapporten**: Winst/marge en het Maandoverzicht tonen fooi op een
+  eigen regel of in een eigen kolom. Brutowinst en marge gaan alleen over artikelen, de
+  nettowinst is inclusief fooi. Pinkosten tellen ook over gepinde fooi.
+- Dagomzet toont hoeveel fooi er vandaag is ontvangen.
+
+### Verbeterd
+
+- Fooi stuit nooit op voorraad, ook niet als bij het artikel *voorraad bijhouden* aanstaat.
+- Mislukt het afrekenen, dan blijft de winkelwagen zoals hij was.
+- Tests voor fooi in `tests/test_fooi.py`.
+
 # v0.5.1 - 29-11-2026
 
 ### Opgeloste problemen

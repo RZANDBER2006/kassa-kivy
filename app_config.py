@@ -8,7 +8,7 @@ from pathlib import Path
 APP_MODE_TABLET = "tablet"
 APP_MODE_WINDOWS = "windows"
 
-APP_VERSION = "v0.5.1"
+APP_VERSION = "v0.5.2"
 
 BASE_DIR = Path(__file__).resolve().parent
 # DATA_DIR bevat de meegebouwde bestanden (logo, afbeeldingen, standaard-CSV).
@@ -31,6 +31,14 @@ VAT_RATE = 0.21
 DEFAULT_PIN_FEE_PCT = 1.85
 
 IS_ANDROID = "ANDROID_ARGUMENT" in os.environ
+
+# Het artikel met deze naam is fooi: bedrag kiezen bij aantikken, apart in rapporten.
+TIP_PRODUCT_NAME = "Fooi"
+TIP_QUICK_AMOUNTS = (0.5, 1.0, 2.0, 5.0)
+
+
+def is_tip_name(name: str) -> bool:
+    return str(name or "").strip().lower() == TIP_PRODUCT_NAME.lower()
 
 
 def get_app_mode() -> str:

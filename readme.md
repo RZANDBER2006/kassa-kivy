@@ -8,13 +8,16 @@ Kassa-app voor De Speelakker, gemaakt met Kivy. Dezelfde app draait op twee plek
 De tablet heeft geen internet. Gegevens gaan via JSON-bestanden op Google Drive
 (`KassaSync`) heen en weer, ongeveer 1 à 2 keer per maand.
 
-Huidige versie: **v0.5.1**. Zie [changelog.md](changelog.md).
+Huidige versie: **v0.5.2**. Zie [changelog.md](changelog.md).
 
 ## Functies
 
 **Kassa (tablet en Windows)**
 - Artikelen per categorie, winkelwagen, afrekenen met PIN of contant (met wisselgeld)
-- Laatste bon en dagomzet
+- Laatste bon en dagomzet (met het fooibedrag van vandaag)
+- **Fooi**: tik op het artikel *Fooi* en kies € 0,50, € 1, € 2, € 5 of een ander bedrag.
+  Laat een klant bij contant betalen het wisselgeld zitten, vul dan het ontvangen bedrag
+  in en tik op **Rest is fooi**. Fooi gaat nooit van de voorraad af.
 
 **Beheer (Windows)**
 - Artikelen beheren: prijs, kostprijs, statiegeld per stuk, afbeelding, verkoopbaar aan/uit
@@ -24,13 +27,17 @@ Huidige versie: **v0.5.1**. Zie [changelog.md](changelog.md).
 **Rapporten (Windows)**, met export naar PDF en CSV
 - Verkoop per artikel
 - Inkoop (inclusief statiegeld)
-- Winst/marge: brutowinst, pinkosten, statiegeld, nettowinst, en per maand de verdeling pin/contant
-- Maandoverzicht: per maand bonnen, omzet, pin, contant, inkoop, winst, pinkosten en marge
+- Winst/marge: brutowinst, fooi, pinkosten, statiegeld, nettowinst, en per maand de verdeling pin/contant
+- Maandoverzicht: per maand bonnen, omzet, pin, contant, inkoop, winst, fooi, pinkosten en marge
 - Vergelijking perioden: twee perioden naast elkaar, per artikel, categorie of totaal
 - Overzicht per maand/jaar: maanden of jaren als kolommen, voor omzet, aantal of winst
 - Voorraad
 
 Het percentage pinkosten (standaard 1,85%) stel je in rechtsonder in Rapporten.
+
+Fooi telt mee in de omzet en in pin/contant (dat is wat er in de kas zit), maar staat in
+Winst/marge en het Maandoverzicht op een eigen regel. Brutowinst en marge gaan alleen over
+de artikelen; de nettowinst is inclusief fooi. Fooi wordt herkend aan de artikelnaam *Fooi*.
 
 **Admin-PIN**: staat versleuteld in de database, niet in de code. Wijzigen op Windows via
 Admin → Sync → **Admin-PIN wijzigen**. De tablet neemt de PIN over bij **Updates ophalen**.

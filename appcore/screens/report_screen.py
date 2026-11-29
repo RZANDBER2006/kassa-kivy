@@ -15,7 +15,7 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.screenmanager import Screen
 
-from app_config import EXPORT_DIR, LOGO_FILE, REPORT_DIR
+from app_config import EXPORT_DIR, LOGO_FILE, REPORT_DIR, is_tip_name
 from appcore.database import Database
 
 try:
@@ -354,6 +354,8 @@ class ReportScreen(Screen):
             total_cost = 0.0
             total_profit = 0.0
             total_qty = 0
+            tip_total = self.db.get_tip_total(date_from, date_to)
+            rows = [row for row in rows if not is_tip_name(str(row["product_name"]))]
 
             for row in rows:
                 qty = int(row["quantity_sold"])
@@ -415,8 +417,9 @@ class ReportScreen(Screen):
 
             costs = self.db.get_period_costs(date_from, date_to)
             deposit_not_returned = costs["deposit_paid"] - costs["deposit_returned"]
-            net_profit = total_profit - costs["pin_fee"] - deposit_not_returned
-            net_margin_pct = net_profit / total_revenue * 100.0 if total_revenue > 0 else 0.0
+            net_profit = total_profit + tip_total - costs["pin_fee"] - deposit_not_returned
+            revenue_incl_tip = total_revenue + tip_total
+            net_margin_pct = net_profit / revenue_incl_tip * 100.0 if revenue_incl_tip > 0 else 0.0
 
             totals = (
                 f"=== VERKOOP ===\n"
@@ -424,17 +427,21 @@ class ReportScreen(Screen):
                 f"Aantal verkochte artikelen: {total_qty}\n"
                 f"Aantal verschillende artikelen: {unique_products}\n\n"
 
-                f"Omzet: € {total_revenue:.2f}\n"
+                f"Omzet artikelen: € {total_revenue:.2f}\n"
                 f"Inkoop verkochte artikelen: € {total_cost:.2f}\n"
-                f"Brutowinst: € {total_profit:.2f}\n"
+                f"Brutowinst artikelen: € {total_profit:.2f}\n"
                 f"Gemiddelde marge (bruto): {total_margin_pct:.1f}%\n\n"
+
+                f"=== FOOI ===\n"
+                f"Fooi ontvangen: € {tip_total:.2f}\n"
+                f"Totaal ontvangen (artikelen + fooi): € {revenue_incl_tip:.2f}\n\n"
 
                 f"=== KOSTEN ===\n"
                 f"Pinkosten: € {costs['pin_fee']:.2f}\n"
                 f"Statiegeld betaald: € {costs['deposit_paid']:.2f}\n"
                 f"Statiegeld terugontvangen: € {costs['deposit_returned']:.2f}\n"
                 f"Statiegeld niet terug: € {deposit_not_returned:.2f}\n"
-                f"Nettowinst: € {net_profit:.2f}\n"
+                f"Nettowinst (incl. fooi): € {net_profit:.2f}\n"
                 f"Nettomarge: {net_margin_pct:.1f}%\n\n"
 
                 f"=== VOORRAAD ===\n"
@@ -511,20 +518,20 @@ class ReportScreen(Screen):
         months = self.db.get_monthly_overview(date_from, date_to)
         headers = [
             "Maand", "Bonnen", "Omzet", "Pin", "Contant", "Inkoop",
-            "Brutowinst", "Pinkosten", "Nettowinst", "Marge %",
+            "Brutowinst", "Fooi", "Pinkosten", "Nettowinst", "Marge %",
         ]
         rows: list[list[str]] = []
         sums = {
             key: 0.0
             for key in (
                 "receipts", "revenue", "pin_revenue", "cash_revenue", "other_revenue",
-                "cost_total", "profit", "pin_fee", "pin_count", "cash_count",
+                "cost_total", "profit", "tip", "pin_fee", "pin_count", "cash_count",
             )
         }
         for month in months:
             for key in sums:
                 sums[key] += month[key]
-            net = month["profit"] - month["pin_fee"]
+            net = month["profit"] + month["tip"] - month["pin_fee"]
             margin = net / month["revenue"] * 100 if month["revenue"] > 0 else 0.0
             rows.append(
                 [
@@ -535,6 +542,7 @@ class ReportScreen(Screen):
                     _euro(month["cash_revenue"]),
                     _euro(month["cost_total"]),
                     _euro(month["profit"]),
+                    _euro(month["tip"]),
                     _euro(month["pin_fee"]),
                     _euro(net),
                     f"{margin:.1f}%",
@@ -543,7 +551,7 @@ class ReportScreen(Screen):
 
         costs = self.db.get_period_costs(date_from, date_to)
         deposit_not_returned = costs["deposit_paid"] - costs["deposit_returned"]
-        net_total = sums["profit"] - sums["pin_fee"] - deposit_not_returned
+        net_total = sums["profit"] + sums["tip"] - sums["pin_fee"] - deposit_not_returned
         pin_and_cash = sums["pin_revenue"] + sums["cash_revenue"]
         pin_share = sums["pin_revenue"] / pin_and_cash * 100 if pin_and_cash > 0 else 0.0
 
@@ -557,7 +565,8 @@ class ReportScreen(Screen):
         if sums["other_revenue"] > 0.005:
             lines.append(f"Overig (o.a. historische import): € {sums['other_revenue']:.2f}")
         lines += [
-            f"Brutowinst: € {sums['profit']:.2f}",
+            f"Brutowinst artikelen: € {sums['profit']:.2f}",
+            f"Fooi: € {sums['tip']:.2f}",
             f"Pinkosten: € {sums['pin_fee']:.2f}",
             f"Statiegeld niet terug: € {deposit_not_returned:.2f}",
             f"Nettowinst: € {net_total:.2f}",
@@ -680,6 +689,8 @@ class ReportScreen(Screen):
         months: dict[str, list[Any]] = {}
 
         for row in monthly_rows:
+            if is_tip_name(str(row["product_name"])):
+                continue
             month = str(row["sale_month"])
             months.setdefault(month, []).append(row)
 
@@ -727,10 +738,11 @@ class ReportScreen(Screen):
 
             overview = overview_by_month.get(month)
             if overview is not None:
-                net = overview["profit"] - overview["pin_fee"]
+                net = overview["profit"] + overview["tip"] - overview["pin_fee"]
                 result.extend(
                     [
                         [f"Totaal {month}", "", _euro(overview["revenue"]), _euro(overview["cost_total"]), _euro(overview["profit"]), ""],
+                        ["  Fooi", "", _euro(overview["tip"]), "", f"+ {_euro(overview['tip'])}", ""],
                         [f"  Pin ({overview['pin_count']} bonnen)", "", _euro(overview["pin_revenue"]), "", "", ""],
                         [f"  Contant ({overview['cash_count']} bonnen)", "", _euro(overview["cash_revenue"]), "", "", ""],
                         ["  Pinkosten", "", "", "", f"- {_euro(overview['pin_fee'])}", ""],

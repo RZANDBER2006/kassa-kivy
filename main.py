@@ -259,10 +259,20 @@ KV = """
                 input_filter: "float"
                 on_text: root.on_received_text_changed(self.text)
 
-        Label:
-            text: "Wisselgeld: € {:.2f}".format(root.change_amount)
+        BoxLayout:
             size_hint_y: None
-            height: dp(28)
+            height: dp(44)
+            spacing: dp(8)
+
+            Label:
+                text: "Wisselgeld: € {:.2f}".format(root.change_amount)
+
+            Button:
+                text: "Rest is fooi (€ {:.2f})".format(root.change_amount)
+                size_hint_x: 0.6
+                opacity: 1 if root.tip_available and root.payment_method == "Contant" else 0
+                disabled: not root.tip_available or root.payment_method != "Contant" or root.change_amount <= 0
+                on_release: root.change_as_tip()
 
         BoxLayout:
             opacity: 1 if root.payment_method == "Contant" else 0
@@ -304,6 +314,85 @@ KV = """
 
             Button:
                 text: "Bevestigen"
+                bold: True
+                on_release: root.confirm()
+
+
+<TipPopup>:
+    title: "Fooi"
+    size_hint: 0.6, 0.55
+    auto_dismiss: False
+
+    BoxLayout:
+        orientation: "vertical"
+        spacing: dp(12)
+        padding: dp(14)
+
+        Label:
+            text: "Hoeveel fooi?"
+            font_size: "20sp"
+            bold: True
+            size_hint_y: None
+            height: dp(36)
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(64)
+            spacing: dp(8)
+
+            Button:
+                text: "€ 0,50"
+                font_size: "20sp"
+                on_release: root.choose(0.5)
+
+            Button:
+                text: "€ 1"
+                font_size: "20sp"
+                on_release: root.choose(1)
+
+            Button:
+                text: "€ 2"
+                font_size: "20sp"
+                on_release: root.choose(2)
+
+            Button:
+                text: "€ 5"
+                font_size: "20sp"
+                on_release: root.choose(5)
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(48)
+            spacing: dp(8)
+
+            Label:
+                text: "Ander bedrag"
+                size_hint_x: 0.4
+
+            TextInput:
+                text: root.amount_text
+                multiline: False
+                input_filter: "float"
+                on_text: root.amount_text = self.text; root.error_text = ""
+                on_text_validate: root.confirm()
+
+        Label:
+            text: root.error_text
+            color: 1, 0, 0, 1
+            size_hint_y: None
+            height: dp(26)
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(54)
+            spacing: dp(10)
+
+            Button:
+                text: "Annuleren"
+                on_release: root.dismiss()
+
+            Button:
+                text: "Toevoegen"
                 bold: True
                 on_release: root.confirm()
 
