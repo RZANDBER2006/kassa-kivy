@@ -70,7 +70,28 @@ jobs:
             buildozer-${{ runner.os }}-
 
       - name: APK bouwen
-        run: yes | buildozer android debug
+        run: |
+          set -o pipefail
+          # De licenties worden geaccepteerd via android.accept_sdk_license in buildozer.spec.
+          buildozer android debug 2>&1 | tee buildozer.log
+
+      - name: Fout tonen (laatste regels van de log)
+        if: failure()
+        run: |
+          if [ ! -f buildozer.log ]; then exit 0; fi
+          echo "===== Laatste 120 regels van buildozer ====="
+          tail -n 120 buildozer.log
+          # Ook als annotatie, zodat de fout bovenaan de run staat (en via de API leesbaar is).
+          msg=$(tail -n 60 buildozer.log | cut -c1-300 | sed 's/%/%25/g; s/\r//g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Buildozer fout::${msg}"
+
+      - name: Log bewaren bij fout
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildozer-log
+          path: buildozer.log
+          if-no-files-found: ignore
 
       - name: APK uploaden
         uses: actions/upload-artifact@v4
