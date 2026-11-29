@@ -45,3 +45,6 @@ import oude verkopen/
 *.pdf
 *.apk
 *.log
+# PyInstaller
+dist/
+*.spec
