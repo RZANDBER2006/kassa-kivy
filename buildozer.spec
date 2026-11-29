@@ -31,6 +31,10 @@ log_level = 2
 # Python-for-android bootstrap
 p4a.bootstrap = sdl2
 
+# Vaste python-for-android-release (Python 3.11, past bij NDK 25b).
+# De nieuwste versie bouwt met Python 3.14 en faalt dan op de pip-installatie.
+p4a.branch = v2024.01.21
+
 # Geen byte-compile issues uit oude caches
 warn_on_root = 1
 

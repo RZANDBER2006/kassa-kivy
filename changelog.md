@@ -86,7 +86,8 @@
   rapporten: `.venv\Scripts\python -m unittest discover tests`.
 - **De APK wordt op GitHub gebouwd** (GitHub → Actions → "APK bouwen"), omdat de
   Linux-VM met de SSD verloren is gegaan. De APK is te downloaden onder *Artifacts*.
-  Logo en artikelafbeeldingen staan daarvoor nu in git.
+  Logo en artikelafbeeldingen staan daarvoor nu in git. python-for-android staat vast op
+  release v2024.01.21, omdat de nieuwste versie (Python 3.14) de build liet mislukken.
 - Nieuwe vaste ondertekensleutel, bewaard in `OneDrive\kassa-signing` en als GitHub-secret.
   Daardoor moet de oude app eenmalig van de tablet verwijderd worden; daarna kan de
   tablet weer gewoon updaten.

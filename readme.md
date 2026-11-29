@@ -88,4 +88,6 @@ Na stap 4 weet de tablet welke verkopen Windows al heeft. Die worden daarna niet
   De ondertekensleutel staat als secret `ANDROID_DEBUG_KEYSTORE_B64` in GitHub; het origineel
   staat in `OneDrive\kassa-signing` (niet weggooien: zonder die sleutel kan de tablet niet updaten).
 - `buildozer.spec` bepaalt wat er in de APK komt; `.db`-bestanden en `tests/` gaan niet mee.
+  python-for-android staat vast op release `v2024.01.21` (`p4a.branch`), zodat een nieuwe
+  versie de build niet ongemerkt breekt.
 - Tests draaien: `.venv\Scripts\python -m unittest discover tests`
