@@ -543,6 +543,11 @@ class Database:
         clean = self.validate_new_pin(pin)
         self.set_setting("admin_pin_hash", self.hash_pin(clean))
 
+    def clear_admin_pin(self) -> None:
+        """PIN vergeten: wis de PIN; bij de volgende keer Admin wordt een nieuwe gevraagd."""
+        with self.conn:
+            self.conn.execute("DELETE FROM app_settings WHERE key = 'admin_pin_hash'")
+
     def set_admin_pin_hash(self, pin_hash: str) -> None:
         """Gebruikt door de catalogus-sync: Windows bepaalt de PIN van de tablet."""
         parts = (pin_hash or "").split("$")

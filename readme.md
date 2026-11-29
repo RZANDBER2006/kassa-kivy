@@ -35,6 +35,13 @@ Het percentage pinkosten (standaard 1,85%) stel je in rechtsonder in Rapporten.
 **Admin-PIN**: staat versleuteld in de database, niet in de code. Wijzigen op Windows via
 Admin → Sync → **Admin-PIN wijzigen**. De tablet neemt de PIN over bij **Updates ophalen**.
 
+**PIN vergeten?**
+1. Windows: dubbelklik op `PIN resetten.bat` en typ `ja`.
+2. Start de kassa, klik op Admin en kies een nieuwe PIN.
+3. Admin → Sync → **Updates exporteren**.
+4. Tablet: tik op Admin → **PIN vergeten? Updates van Windows ophalen** → kies het nieuwe updatebestand.
+   Daarna geldt de nieuwe PIN ook op de tablet.
+
 ## Synchronisatie
 
 | Stap | Waar | Knop |
@@ -58,6 +65,7 @@ Na stap 4 weet de tablet welke verkopen Windows al heeft. Die worden daarna niet
 ## Starten op Windows
 
 - `start kassa.bat`: de gewone kassa- en beheeromgeving.
+- `PIN resetten.bat`: admin-PIN wissen als je hem vergeten bent.
 - `start tablet-weergave (test).bat`: bekijk de tabletweergave op de pc, op een kopie
   van de database. Wat je hier doet, komt niet in de echte kassa terecht.
 

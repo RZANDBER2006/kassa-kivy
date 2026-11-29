@@ -32,6 +32,10 @@
   Bij de eerste start van v0.5.0 kies je een nieuwe PIN. Wijzigen kan op Windows via
   Admin → Sync → "Admin-PIN wijzigen". De tablet neemt de PIN over bij "Updates ophalen".
   De oude PIN stond openbaar op GitHub en werkt niet meer.
+- **PIN vergeten?** Op Windows wist `PIN resetten.bat` de PIN; bij de volgende keer Admin
+  kies je een nieuwe. Op de tablet staat in het PIN-venster de knop "PIN vergeten?
+  Updates van Windows ophalen": die haalt alleen de updates op (zonder het admin-menu
+  te openen), waarna de PIN van Windows ook op de tablet geldt.
 - Elke dag een automatische backup van de database (14 dagen bewaard). Op Windows
   in `KassaSync/backups` op de Drive, op de tablet naast de database.
 - CSV-export bevat nu ook de samenvatting. Brede rapporten worden als liggende PDF opgeslagen.

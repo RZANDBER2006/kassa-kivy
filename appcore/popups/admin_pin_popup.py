@@ -36,6 +36,17 @@ class AdminPinPopup(Popup):
             self.on_success()
         self.dismiss()
 
+    def forgot_pin(self) -> None:
+        """Tablet: updates van Windows ophalen zonder het admin-menu te openen.
+
+        Daarmee komt de (nieuwe) PIN van Windows op de tablet. Verder gebeurt er
+        niets anders dan bij de normale sync, dus dit is veilig voor vrijwilligers.
+        """
+        app = App.get_running_app()
+        self.dismiss()
+        if app is not None and app.is_tablet_mode():
+            app.admin_screen.import_catalog_sync()
+
 
 class PinSetupPopup(Popup):
     """Nieuwe admin-PIN instellen (eerste keer) of wijzigen (Windows)."""

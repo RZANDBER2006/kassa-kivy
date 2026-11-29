@@ -357,7 +357,7 @@ KV = """
 
 <AdminPinPopup>:
     title: "Admin toegang"
-    size_hint: 0.52, 0.38
+    size_hint: 0.52, (0.46 if app.is_tablet_mode() else 0.38)
     auto_dismiss: False
 
     BoxLayout:
@@ -399,6 +399,14 @@ KV = """
                 text: "Open admin"
                 bold: True
                 on_release: root.confirm()
+
+        Button:
+            text: "PIN vergeten? Updates van Windows ophalen"
+            size_hint_y: None
+            height: dp(42) if app.is_tablet_mode() else 0
+            opacity: 1 if app.is_tablet_mode() else 0
+            disabled: not app.is_tablet_mode()
+            on_release: root.forgot_pin()
 
 <PinSetupPopup>:
     title: root.title_text
@@ -1513,6 +1521,9 @@ class POSKivyApp(App):
             on_products_changed=self.pos_screen.refresh_products,
         )
         manager.add_widget(self.admin_screen)
+        # Meldingen van admin-acties die vanaf het kassascherm starten (bijv. 'PIN
+        # vergeten?' op de tablet) ook op het kassascherm tonen.
+        self.admin_screen.bind(status_text=self._mirror_admin_status)
 
         if self.is_windows_mode():
             self.report_screen = ReportScreen(db=self.db)
@@ -1544,6 +1555,10 @@ class POSKivyApp(App):
         popup = AdminPinPopup()
         popup.on_success = self._open_admin_after_login
         popup.open()
+
+    def _mirror_admin_status(self, _screen, value: str) -> None:
+        if getattr(self, "root_manager", None) is not None and self.root_manager.current == "pos":
+            self.pos_screen.status_text = value
 
     def change_admin_pin(self) -> None:
         popup = PinSetupPopup(
