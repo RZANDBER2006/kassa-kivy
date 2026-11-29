@@ -79,11 +79,26 @@ jobs:
         if: failure()
         run: |
           if [ ! -f buildozer.log ]; then exit 0; fi
-          echo "===== Laatste 120 regels van buildozer ====="
-          tail -n 120 buildozer.log
-          # Ook als annotatie, zodat de fout bovenaan de run staat (en via de API leesbaar is).
-          msg=$(tail -n 60 buildozer.log | cut -c1-300 | sed 's/%/%25/g; s/\r//g' | sed ':a;N;$!ba;s/\n/%0A/g')
-          echo "::error title=Buildozer fout::${msg}"
+          # Kleurcodes eruit; buildozer zet na de fout nog een lange lijst omgevingsvariabelen.
+          sed 's/\x1b\[[0-9;]*m//g; s/\r//g' buildozer.log > clean.log
+          failed_line=$(grep -n "# Command failed" clean.log | tail -n 1 | cut -d: -f1)
+          if [ -n "$failed_line" ]; then
+            start=$(( failed_line > 80 ? failed_line - 80 : 1 ))
+            sed -n "${start},$(( failed_line + 3 ))p" clean.log > fout.txt
+          else
+            grep -v "^#     " clean.log | tail -n 80 > fout.txt
+          fi
+          grep -inE "error|traceback|exception|fatal|not found|no such file" clean.log \
+            | grep -v "^[0-9]*:#     " | tail -n 25 > fout_regels.txt || true
+
+          echo "===== Stuk voor de fout ====="
+          cat fout.txt
+          echo "===== Regels met error/traceback ====="
+          cat fout_regels.txt
+
+          encode() { cut -c1-250 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g'; }
+          echo "::error title=Buildozer fout (stuk voor de fout)::$(tail -n 45 fout.txt | encode)"
+          echo "::error title=Buildozer fout (regels met error)::$(encode < fout_regels.txt)"
 
       - name: Log bewaren bij fout
         if: failure()
