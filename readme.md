@@ -17,7 +17,10 @@ Huidige versie: **v0.5.2**. Zie [changelog.md](changelog.md).
 - Laatste bon en dagomzet (met het fooibedrag van vandaag)
 - **Fooi**: tik op het artikel *Fooi* en kies € 0,50, € 1, € 2, € 5 of een ander bedrag.
   Laat een klant bij contant betalen het wisselgeld zitten, vul dan het ontvangen bedrag
-  in en tik op **Rest is fooi**. Fooi gaat nooit van de voorraad af.
+  in en tik op **Rest is fooi**. Pint de klant meer, kies dan **PIN + fooi** en vul in
+  hoeveel er gepind wordt (of tik een afgerond bedrag aan). Fooi gaat nooit van de voorraad af.
+- Verkopen kan altijd, ook als de voorraad volgens de kassa op 0 staat; dan verschijnt
+  alleen een melding.
 
 **Beheer (Windows)**
 - Artikelen beheren: prijs, kostprijs, statiegeld per stuk, afbeelding, verkoopbaar aan/uit

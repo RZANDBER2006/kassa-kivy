@@ -32,7 +32,15 @@ class POSService:
     def cart_items(self) -> list[CartItem]:
         return list(self.cart.values())
 
-    def add_to_cart(self, product: Product) -> None:
+    @staticmethod
+    def _stock_warning(product: Product, quantity: int) -> str:
+        """Voorraad houdt een verkoop nooit tegen (de telling loopt vaak achter);
+        de kassa meldt het alleen."""
+        if product.track_stock and quantity > product.stock:
+            return f"Let op: volgens de kassa is {product.name} op (voorraad {product.stock})."
+        return ""
+
+    def add_to_cart(self, product: Product) -> str:
         if not product.available_for_sale:
             raise ValueError(f"{product.name} is niet beschikbaar voor verkoop.")
 
@@ -49,9 +57,6 @@ class POSService:
             ),
         ).quantity
 
-        if product.track_stock and existing_qty >= product.stock:
-            raise ValueError(f"Er zijn maar {product.stock} stuks op voorraad van {product.name}.")
-
         if product.id not in self.cart:
             self.cart[product.id] = CartItem(
                 product_id=product.id,
@@ -64,6 +69,8 @@ class POSService:
             )
         else:
             self.cart[product.id].quantity += 1
+
+        return self._stock_warning(product, existing_qty + 1)
 
     def find_tip_product(self) -> Product | None:
         for product in self.db.get_products(search="", category="Alle", only_available_for_sale=False):
@@ -93,7 +100,7 @@ class POSService:
             quantity=1,
         )
 
-    def increase(self, product_id: int) -> None:
+    def increase(self, product_id: int) -> str:
         item = self.cart.get(product_id)
         if item is None:
             raise ValueError("Artikel niet gevonden in winkelwagen.")
@@ -102,10 +109,8 @@ class POSService:
         if product is None:
             raise ValueError("Artikel bestaat niet meer.")
 
-        if product.track_stock and item.quantity >= product.stock:
-            raise ValueError(f"Er zijn maar {product.stock} stuks op voorraad van {product.name}.")
-
         item.quantity += 1
+        return self._stock_warning(product, item.quantity)
 
     def decrease(self, product_id: int) -> None:
         item = self.cart.get(product_id)
@@ -165,10 +170,6 @@ class POSService:
                 raise ValueError(f"Artikel bestaat niet meer: {item.name}")
             if not product.available_for_sale:
                 raise ValueError(f"{product.name} is niet beschikbaar voor verkoop.")
-            if is_tip_name(product.name):
-                continue  # fooi heeft nooit voorraad
-            if product.track_stock and item.quantity > product.stock:
-                raise ValueError(f"{product.name} heeft nog maar {product.stock} op voorraad.")
 
         total = round(self.total(), 2)
         if payment_method == "Contant" and received_amount < total - 0.004:

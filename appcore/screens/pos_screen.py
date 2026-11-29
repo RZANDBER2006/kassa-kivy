@@ -107,14 +107,14 @@ class POSScreen(Screen):
             return
 
         try:
-            self.service.add_to_cart(product)
+            warning = self.service.add_to_cart(product)
         except ValueError as exc:
             self.status_text = str(exc)
             return
 
         self.selected_product_id = product.id
         self._render_cart()
-        self.status_text = f"{product.name} toegevoegd."
+        self.status_text = warning or f"{product.name} toegevoegd."
 
     def _ask_tip_amount(self, product: Product) -> None:
         from appcore.popups.tip_popup import TipPopup
@@ -140,13 +140,13 @@ class POSScreen(Screen):
             return
 
         try:
-            self.service.increase(self.selected_product_id)
+            warning = self.service.increase(self.selected_product_id)
         except ValueError as exc:
             self.status_text = str(exc)
             return
 
         self._render_cart()
-        self.status_text = "Aantal verhoogd."
+        self.status_text = warning or "Aantal verhoogd."
 
     def decrease_selected_item(self) -> None:
         if self.selected_product_id is None:
@@ -218,7 +218,7 @@ class POSScreen(Screen):
         self.selected_product_id = None
         self.refresh_products()
         tip_amount = float(payment_data.get("tip_amount", 0) or 0)
-        tip_text = f" Wisselgeld € {tip_amount:.2f} als fooi geboekt." if tip_amount > 0 else ""
+        tip_text = f" Fooi € {tip_amount:.2f} geboekt." if tip_amount > 0 else ""
         self.status_text = f"Verkoop {sale_id} afgerond via {payment_data['payment_method']}.{tip_text}"
         self._show_receipt(receipt_text, sale_id)
 

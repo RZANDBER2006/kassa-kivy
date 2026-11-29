@@ -236,24 +236,33 @@ KV = """
                 on_release: root.select_pin()
 
             Button:
+                text: "PIN + fooi"
+                bold: True
+                size_hint_x: 1 if root.tip_available else 0
+                width: 0
+                opacity: 1 if root.tip_available else 0
+                disabled: not root.tip_available
+                on_release: root.select_pin_with_tip()
+
+            Button:
                 text: "Contant"
                 bold: True
                 on_release: root.select_cash()
 
         Label:
-            text: "Betaalmethode: " + root.payment_method
+            text: "Betaalmethode: " + ("Pin met fooi - vul in hoeveel de klant pint" if root.pin_tip_mode else root.payment_method)
             size_hint_y: None
             height: dp(28)
 
         BoxLayout:
-            opacity: 1 if root.payment_method == "Contant" else 0
-            disabled: root.payment_method != "Contant"
+            opacity: 1 if root.payment_method == "Contant" or root.pin_tip_mode else 0
+            disabled: not (root.payment_method == "Contant" or root.pin_tip_mode)
             size_hint_y: None
             height: dp(52)
             spacing: dp(8)
 
             Label:
-                text: "Ontvangen"
+                text: "Klant pint" if root.pin_tip_mode else "Ontvangen"
                 size_hint_x: 0.35
 
             TextInput:
@@ -268,7 +277,7 @@ KV = """
             spacing: dp(8)
 
             Label:
-                text: "Wisselgeld: € {:.2f}".format(root.change_amount)
+                text: ("Fooi: € {:.2f}" if root.pin_tip_mode else "Wisselgeld: € {:.2f}").format(root.change_amount)
 
             Button:
                 text: "Rest is fooi (€ {:.2f})".format(root.change_amount)
@@ -278,27 +287,29 @@ KV = """
                 on_release: root.change_as_tip()
 
         BoxLayout:
-            opacity: 1 if root.payment_method == "Contant" else 0
-            disabled: root.payment_method != "Contant"
+            # Contant: briefjes. PIN + fooi: afronden naar boven of totaal + € 1 / € 2.
+            amounts: root.quick_amounts() if (root.pin_tip_mode or not root.pin_tip_mode) and root.total >= 0 else []
+            opacity: 1 if root.payment_method == "Contant" or root.pin_tip_mode else 0
+            disabled: not (root.payment_method == "Contant" or root.pin_tip_mode)
             size_hint_y: None
             height: dp(52)
             spacing: dp(8)
 
             Button:
-                text: "€ 5"
-                on_release: root.set_received_quick(5)
+                text: "€ {:.2f}".format(self.parent.amounts[0]) if self.parent.amounts else ""
+                on_release: root.set_received_quick(self.parent.amounts[0])
 
             Button:
-                text: "€ 10"
-                on_release: root.set_received_quick(10)
+                text: "€ {:.2f}".format(self.parent.amounts[1]) if self.parent.amounts else ""
+                on_release: root.set_received_quick(self.parent.amounts[1])
 
             Button:
-                text: "€ 20"
-                on_release: root.set_received_quick(20)
+                text: "€ {:.2f}".format(self.parent.amounts[2]) if self.parent.amounts else ""
+                on_release: root.set_received_quick(self.parent.amounts[2])
 
             Button:
-                text: "€ 50"
-                on_release: root.set_received_quick(50)
+                text: "€ {:.2f}".format(self.parent.amounts[3]) if self.parent.amounts else ""
+                on_release: root.set_received_quick(self.parent.amounts[3])
 
         Label:
             text: root.error_text

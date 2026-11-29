@@ -10,6 +10,8 @@
 - **Fooi apart in de rapporten**: Winst/marge en het Maandoverzicht tonen fooi op een
   eigen regel of in een eigen kolom. Brutowinst en marge gaan alleen over artikelen, de
   nettowinst is inclusief fooi. Pinkosten tellen ook over gepinde fooi.
+- **PIN + fooi**: bij afrekenen vul je in hoeveel de klant pint (of kies een afgerond
+  bedrag met de snelknoppen); het verschil wordt fooi.
 - Dagomzet toont hoeveel fooi er vandaag is ontvangen.
 - **Testmodus** (Windows, Admin → Sync): de kassa herstart op een kopie van de database,
   als kassa op de pc of in tabletweergave. Een rode balk toont dat je in de testmodus zit;
@@ -17,7 +19,10 @@
 
 ### Verbeterd
 
-- Fooi stuit nooit op voorraad, ook niet als bij het artikel *voorraad bijhouden* aanstaat.
+- **Verkopen gaat altijd door, ook als de voorraad op 0 staat.** De voorraad op de tablet
+  loopt vaak achter tot de volgende sync; vrijwilligers konden dan een artikel niet meer
+  verkopen. De kassa toont nu alleen een melding "Let op: volgens de kassa is ... op".
+- Fooi heeft nooit voorraad, ook niet als bij het artikel *voorraad bijhouden* aanstaat.
 - Mislukt het afrekenen, dan blijft de winkelwagen zoals hij was.
 - Tests voor fooi in `tests/test_fooi.py`.
 

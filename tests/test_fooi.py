@@ -98,6 +98,23 @@ class FooiTestCase(unittest.TestCase):
         import_sales_from_tablet_json(self.db, import_file=path)
         self.assertAlmostEqual(self.db.get_tip_total(self.today, self.today), 0.75)
 
+    def test_pinnen_met_fooi(self) -> None:
+        self.service.add_to_cart(self.cola)  # 2,25; klant pint 3,00
+        sale_id, _ = self.service.checkout("Pin", 3.0, 0.0, tip_amount=0.75)
+        sale = self.db.conn.execute("SELECT * FROM sales WHERE id = ?", (sale_id,)).fetchone()
+        self.assertEqual(sale["payment_method"], "Pin")
+        self.assertAlmostEqual(sale["total"], 3.0)
+        self.assertAlmostEqual(sale["pin_fee"], round(3.0 * 0.0185, 2), places=2)
+        self.assertAlmostEqual(self.db.get_tip_total(self.today, self.today), 0.75)
+
+    def test_afronden_bij_pinnen(self) -> None:
+        from appcore.popups.payment_popup import PaymentPopup
+
+        self.assertEqual(PaymentPopup.round_up(1, 2.25), 3.0)
+        self.assertEqual(PaymentPopup.round_up(5, 2.25), 5.0)
+        self.assertEqual(PaymentPopup.round_up(1, 3.0), 4.0)  # al rond: volgende euro
+        self.assertEqual(PaymentPopup.round_up(5, 5.0), 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()
