@@ -129,6 +129,8 @@ def export_catalog_updates_to_json(
         # Bevestiging voor de tablet: deze verkopen zijn op Windows binnen.
         # De tablet markeert ze als gesynchroniseerd en exporteert ze niet opnieuw.
         "synced_sale_uuids": db.get_all_sale_uuids(),
+        # Hash van de admin-PIN (niet de PIN zelf); de tablet neemt deze over.
+        "admin_pin_hash": db.get_admin_pin_hash(),
     }
 
     sync_run_id = db.create_sync_run(
@@ -374,6 +376,10 @@ def import_catalog_updates_from_json(
             # De voorraad uit de catalogus kent alleen de verkopen die Windows al
             # heeft. Wat daarna op de tablet verkocht is, gaat er weer af.
             db.subtract_pending_sales_from_stock()
+
+        admin_pin_hash = payload.get("admin_pin_hash")
+        if reconcile_pending_sales and isinstance(admin_pin_hash, str) and admin_pin_hash:
+            db.set_admin_pin_hash(admin_pin_hash)
 
         db.register_imported_file(file_path.name, file_hash, "catalog")
         db.set_setting(

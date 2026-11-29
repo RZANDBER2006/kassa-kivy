@@ -183,6 +183,26 @@ class SyncTestCase(unittest.TestCase):
             self.assertTrue(temp_copy.exists())
             self.assertFalse((temp_copy.parent / "archief").exists())
 
+    def test_admin_pin_als_hash_en_via_update_naar_tablet(self) -> None:
+        self.assertFalse(self.windows.has_admin_pin())
+        with self.assertRaises(ValueError):
+            self.windows.set_admin_pin("12a4")
+        with self.assertRaises(ValueError):
+            self.windows.set_admin_pin("123")
+
+        self.windows.set_admin_pin("2468")
+        stored = self.windows.get_admin_pin_hash()
+        self.assertNotIn("2468", stored.split("$")[-1])
+        self.assertTrue(self.windows.verify_admin_pin("2468"))
+        self.assertFalse(self.windows.verify_admin_pin("1357"))
+        self.assertEqual(self.windows.get_admin_pin_length(), 4)
+
+        # Tablet had een tijdelijke PIN; na 'Updates ophalen' geldt die van Windows.
+        self.tablet.set_admin_pin("0000")
+        self._catalog_to_tablet()
+        self.assertTrue(self.tablet.verify_admin_pin("2468"))
+        self.assertFalse(self.tablet.verify_admin_pin("0000"))
+
     def test_verkoop_onder_kostprijs_crasht_niet(self) -> None:
         product_id = self.windows.create_product(name="Actie", sku="3", price=0.5, cost=1.0)
         product = self.windows.get_product_by_id(product_id)

@@ -32,6 +32,9 @@ Huidige versie: **v0.5.0**. Zie [changelog.md](changelog.md).
 
 Het percentage pinkosten (standaard 1,85%) stel je in rechtsonder in Rapporten.
 
+**Admin-PIN**: staat versleuteld in de database, niet in de code. Wijzigen op Windows via
+Admin → Sync → **Admin-PIN wijzigen**. De tablet neemt de PIN over bij **Updates ophalen**.
+
 ## Synchronisatie
 
 | Stap | Waar | Knop |

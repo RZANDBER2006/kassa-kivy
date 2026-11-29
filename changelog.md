@@ -9,6 +9,9 @@
    bij updates bewaard blijft.
 3. Exporteer op Windows de updates en importeer ze op de tablet. Daarmee krijgt
    de tablet de artikelen, met dezelfde artikelnummers als op Windows.
+4. Eenmalig: de nieuwe APK is met een nieuwe sleutel ondertekend (de oude build-VM
+   is verloren gegaan). Verwijder daarom eerst de oude app van de tablet.
+   Kies op de tablet een tijdelijke PIN; na stap 3 geldt de PIN van Windows.
 
 ### Nieuw
 
@@ -25,6 +28,10 @@
   per artikel, per categorie of totaal, met verschil in euro en procent.
 - **Overzicht per maand/jaar**: maanden of jaren als kolommen, per artikel, per
   categorie of totaal, voor omzet, aantal of winst.
+- **Admin-PIN** staat niet meer in de code maar versleuteld (als hash) in de database.
+  Bij de eerste start van v0.5.0 kies je een nieuwe PIN. Wijzigen kan op Windows via
+  Admin → Sync → "Admin-PIN wijzigen". De tablet neemt de PIN over bij "Updates ophalen".
+  De oude PIN stond openbaar op GitHub en werkt niet meer.
 - Elke dag een automatische backup van de database (14 dagen bewaard). Op Windows
   in `KassaSync/backups` op de Drive, op de tablet naast de database.
 - CSV-export bevat nu ook de samenvatting. Brede rapporten worden als liggende PDF opgeslagen.

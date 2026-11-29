@@ -503,6 +503,69 @@ class Database:
             return 0.0
         return round(float(total) * self.get_pin_fee_pct() / 100.0, 4)
 
+    # ------------------------------------------------------------------
+    # Admin-PIN (staat als hash in de database, niet in de code)
+    # ------------------------------------------------------------------
+
+    _PIN_ITERATIONS = 120_000
+
+    @staticmethod
+    def validate_new_pin(pin: str) -> str:
+        clean = (pin or "").strip()
+        if not clean.isdigit() or not 4 <= len(clean) <= 8:
+            raise ValueError("De PIN moet uit 4 tot 8 cijfers bestaan.")
+        return clean
+
+    @classmethod
+    def hash_pin(cls, pin: str, salt: bytes | None = None) -> str:
+        import hashlib
+        import os
+
+        salt = salt or os.urandom(16)
+        digest = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, cls._PIN_ITERATIONS)
+        # De lengte staat erbij zodat het invoerveld automatisch kan bevestigen.
+        return f"pbkdf2_sha256${cls._PIN_ITERATIONS}${len(pin)}${salt.hex()}${digest.hex()}"
+
+    def has_admin_pin(self) -> bool:
+        return bool(self.get_setting("admin_pin_hash", "").strip())
+
+    def get_admin_pin_hash(self) -> str:
+        return self.get_setting("admin_pin_hash", "").strip()
+
+    def get_admin_pin_length(self) -> int:
+        parts = self.get_admin_pin_hash().split("$")
+        try:
+            return int(parts[2]) if len(parts) == 5 else 0
+        except ValueError:
+            return 0
+
+    def set_admin_pin(self, pin: str) -> None:
+        clean = self.validate_new_pin(pin)
+        self.set_setting("admin_pin_hash", self.hash_pin(clean))
+
+    def set_admin_pin_hash(self, pin_hash: str) -> None:
+        """Gebruikt door de catalogus-sync: Windows bepaalt de PIN van de tablet."""
+        parts = (pin_hash or "").split("$")
+        if len(parts) != 5 or parts[0] != "pbkdf2_sha256":
+            return
+        self.set_setting("admin_pin_hash", pin_hash.strip())
+
+    def verify_admin_pin(self, pin: str) -> bool:
+        import hashlib
+        import hmac
+
+        parts = self.get_admin_pin_hash().split("$")
+        if len(parts) != 5 or parts[0] != "pbkdf2_sha256":
+            return False
+        try:
+            iterations = int(parts[1])
+            salt = bytes.fromhex(parts[3])
+            expected = bytes.fromhex(parts[4])
+        except ValueError:
+            return False
+        digest = hashlib.pbkdf2_hmac("sha256", (pin or "").strip().encode("utf-8"), salt, iterations)
+        return hmac.compare_digest(digest, expected)
+
     def get_device_id(self) -> str:
         return self.get_setting("device_id", "onbekend").strip() or "onbekend"
 

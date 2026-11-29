@@ -18,7 +18,7 @@ from app_config import (
     set_settings_db,
 )
 from appcore.database import Database
-from appcore.popups.admin_pin_popup import AdminPinPopup
+from appcore.popups.admin_pin_popup import AdminPinPopup, PinSetupPopup
 from appcore.popups.daily_summary_popup import DailySummaryPopup
 from appcore.popups.payment_popup import PaymentPopup
 from appcore.popups.receipt_popup import ReceiptPopup
@@ -397,6 +397,69 @@ KV = """
 
             Button:
                 text: "Open admin"
+                bold: True
+                on_release: root.confirm()
+
+<PinSetupPopup>:
+    title: root.title_text
+    size_hint: 0.6, 0.62
+    auto_dismiss: False
+
+    BoxLayout:
+        orientation: "vertical"
+        spacing: dp(10)
+        padding: dp(12)
+
+        Label:
+            text: root.info_text
+            halign: "left"
+            valign: "top"
+            text_size: self.width, None
+            size_hint_y: None
+            height: self.texture_size[1] + dp(6)
+
+        TextInput:
+            hint_text: "Nieuwe PIN (4 tot 8 cijfers)"
+            text: root.pin_text
+            password: True
+            multiline: False
+            input_filter: "int"
+            write_tab: False
+            size_hint_y: None
+            height: dp(42)
+            on_text: root.pin_text = self.text
+
+        TextInput:
+            hint_text: "Herhaal nieuwe PIN"
+            text: root.repeat_text
+            password: True
+            multiline: False
+            input_filter: "int"
+            write_tab: False
+            size_hint_y: None
+            height: dp(42)
+            on_text: root.repeat_text = self.text
+            on_text_validate: root.confirm()
+
+        Label:
+            text: root.error_text
+            color: 1, 0, 0, 1
+            size_hint_y: None
+            height: dp(24)
+
+        Widget:
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(46)
+            spacing: dp(8)
+
+            Button:
+                text: "Annuleren"
+                on_release: root.dismiss()
+
+            Button:
+                text: "PIN opslaan"
                 bold: True
                 on_release: root.confirm()
 
@@ -1193,6 +1256,14 @@ KV = """
             height: dp(46) if app.is_windows_mode() else 0
             on_release: root.owner.open_kassasync_folder() if root.owner else None
 
+        Button:
+            text: "Admin-PIN wijzigen"
+            size_hint_y: None
+            opacity: 1 if app.is_windows_mode() else 0
+            disabled: not app.is_windows_mode()
+            height: dp(46) if app.is_windows_mode() else 0
+            on_release: app.change_admin_pin()
+
         Widget:
 
 <ReportScreen>:
@@ -1458,8 +1529,33 @@ class POSKivyApp(App):
         return APP_MODE == APP_MODE_TABLET
     
     def request_admin_access(self) -> None:
+        if not self.db.has_admin_pin():
+            info = (
+                "Er is nog geen admin-PIN ingesteld. Kies een PIN van 4 tot 8 cijfers."
+                if self.is_windows_mode()
+                else "Er is nog geen admin-PIN op deze tablet. Kies een tijdelijke PIN. "
+                "Na 'Updates ophalen' geldt automatisch de PIN van de Windows-computer."
+            )
+            popup = PinSetupPopup(title_text="Admin-PIN instellen", info_text=info)
+            popup.on_success = self._open_admin_after_login
+            popup.open()
+            return
+
         popup = AdminPinPopup()
         popup.on_success = self._open_admin_after_login
+        popup.open()
+
+    def change_admin_pin(self) -> None:
+        popup = PinSetupPopup(
+            title_text="Admin-PIN wijzigen",
+            info_text=(
+                "Kies een nieuwe PIN van 4 tot 8 cijfers. De tablet krijgt deze PIN "
+                "bij de volgende keer 'Updates exporteren' / 'Updates ophalen'."
+            ),
+        )
+        popup.on_success = lambda: setattr(
+            self.admin_screen, "status_text", "Admin-PIN gewijzigd. Exporteer updates voor de tablet."
+        )
         popup.open()
 
     def _open_admin_after_login(self) -> None:
